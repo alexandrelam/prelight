@@ -31,6 +31,11 @@
     }
     const key = (key) => $('#reviewer').dispatchEvent(new KeyboardEvent('keydown', { key }))
     const assert = (ok, msg) => { if (!ok) throw Error(msg) }
+    const mouseBack = () => {
+      const event = new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 3 })
+      $('.lens').dispatchEvent(event)
+      assert(event.defaultPrevented && $('.sheet'), 'Mouse Back did not return to grid')
+    }
     const previews = async (count) =>
       waitFor(() => $$('.shot img').filter((i) => i.naturalWidth > 0).length === count, 'grid previews')
     const card = (id) => $('[data-card="' + id + '"]')
@@ -46,6 +51,10 @@
     assert($('.why').textContent.includes('tie'), 'No tie explanation')
     const [original, other] = report.groups[0]
     assert(original.best && other.category === 'Duplicates', 'Missing best shot')
+    action('enlarge', card(other.id))
+    action('in')
+    mouseBack()
+    assert(+$('.current').dataset.card === other.id && $('#chooseGroup').value === '0', 'Lost group selection')
     action('compare')
     await waitFor(() => $$('.lens img').filter(i => i.naturalWidth && i.previousElementSibling.hidden).length === 2, 'comparison')
     action('in')
@@ -56,6 +65,8 @@
     assert(moving(other) && original.best, 'Did not promote remaining keeper')
     action('reject', card(original.id))
     assert(!original.best && !other.best && $('.missing'), 'Missing pick not explained')
+    action('stacks')
+    assert($('.badges').textContent.includes('No pick') && $$('.photo').length === 2, 'Lost unpicked group')
     action('done')
     assert($('#export').textContent.includes('missing'), 'Invalid export possible')
     $('#export').click()
@@ -74,6 +85,21 @@
     $('#review').click()
     await previews(3)
     const index = report.rows.findIndex((r) => r.category === 'Other')
+    const [winner, alternate] = report.groups[0]
+    action('stack')
+    assert($$('.photo').length === 2 && card(index) && card(winner.id) && !card(alternate.id), 'Stack failed')
+    assert($('.stack-count').textContent.includes('2 photos'), 'Stack count missing')
+    action('group', card(winner.id))
+    action('pick', card(alternate.id))
+    action('stacks')
+    assert(card(alternate.id) && !card(winner.id), 'Cover did not follow new pick')
+    action('enlarge', card(alternate.id))
+    mouseBack()
+    assert($$('.photo').length === 2 && card(alternate.id), 'Lost stack view')
+    action('undo')
+    assert(card(winner.id) && !card(alternate.id), 'Undo did not update cover')
+    action('stack')
+    assert($$('.photo').length === 3, 'Unstack failed')
     action('pin', card(index))
     const first = $$('.detail-photo')[1].dataset.card
     key('arrowleft')

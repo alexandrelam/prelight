@@ -87,7 +87,8 @@ body:has(#reviewer[open]) {
 #reviewer .segment button {
   padding: 0 14px;
 }
-#reviewer .segment [aria-pressed=true] {
+#reviewer .segment [aria-pressed=true],
+#reviewer [data-do="stack"][aria-pressed=true] {
   background: #39324f;
   color: #dfd4ff;
 }
@@ -216,6 +217,26 @@ body:has(#reviewer[open]) {
   left: 10px;
   top: 10px;
   gap: 5px;
+}
+#reviewer .stack-count {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  color: #f3efff;
+  background: #18171fee;
+  border: 1px solid #ffffff36;
+  font-size: 12px;
+  height: 29px;
+}
+#reviewer .stack-count:hover:enabled {
+  background: #443462;
+}
+#reviewer [data-do="stacks"] {
+  color: #ded4ff;
+  border-right: 1px solid #49425b;
+  border-radius: 0;
+  padding-left: 2px;
+  margin-right: 4px;
 }
 .badges, .flag {
   pointer-events: none;

@@ -72,6 +72,23 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   let groupIndex = 0, scroll = 0, full = false, size = 310
   const byGroup = () => filter === 'groups'
   const groupOf = (r) => groups[r.group - 1]
+  let stacked = false, stackScroll = 0
+  const showingStacks = () => filter === 'all' && stacked
+  const cover = (group) => group.find((r) => r.best) || group[0]
+
+  // Keep the position of the first file in each group when its pick changes.
+  function stackedRows() {
+    const seen = new Set()
+    const visible = []
+    for (const row of rows) {
+      if (!row.group) visible.push(row)
+      else if (!seen.has(row.group)) {
+        seen.add(row.group)
+        visible.push(cover(groupOf(row)))
+      }
+    }
+    return visible
+  }
   // Keep the group list across renders, even for shoots with thousands of bursts.
   const chooser = document.createElement('select')
   chooser.id = 'chooseGroup'
@@ -83,7 +100,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   function filtered() {
     switch (filter) {
       case 'groups': return groups[groupIndex]
-      case 'all': return rows
+      case 'all': return stacked ? stackedRows() : rows
       case 'changes': return rows.filter(changed)
       case 'picks': return rows.filter((r) => r.best)
       case 'flagged': return rows.filter((r) => r.category !== 'Keep')
@@ -92,11 +109,13 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function browse(nextFilter, nextGroup = groupIndex, nextMode = 'grid', focus) {
+    if (showingStacks()) stackScroll = find('.sheet')?.scrollTop ?? scroll
     filter = nextFilter
     groupIndex = nextGroup
     mode = nextMode
-    scroll = 0
+    scroll = showingStacks() && focus ? stackScroll : 0
     list = filtered()
+    if (showingStacks() && focus?.group) focus = cover(groupOf(focus))
     selected = focus || (byGroup() && list.find((r) => r.best)) || list[0]
     pinned = null
     if (mode === 'compare') pair()
@@ -183,14 +202,17 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function card(r) {
+    const stack = showingStacks() && r.group
     return `<article class="photo ${selected === r ? 'current' : ''}" data-card="${r.id}">
       <div class="frame">
         <button data-do="enlarge" title="Open larger preview" class="shot">${image(r)}</button>
-        <div class="badges">${badge(r)}
-          ${!byGroup() && r.group ? btn('group', 'layers', 'Group ' + r.group, 'See all takes in group ' + r.group) : ''}
+        <div class="badges">${stack && !r.best ? '<span>No pick</span>' : badge(r)}
+          ${!stack && !byGroup() && r.group ? btn('group', 'layers', 'Group ' + r.group, 'See all takes in group ' + r.group) : ''}
         </div>
+        ${stack ? btn('group', 'layers', 'Group ' + r.group + ' · ' + fmt(groupOf(r).length) + ' photos',
+          'Show all photos in group ' + r.group, 'class="stack-count"') : ''}
         ${list.length > 1 ? btn('pin', 'pin', '', 'Pin this photo for comparison') : ''}
-        ${r.category !== 'Keep' ? `<span class="flag">${labels[r.category]}</span>` : ''}
+        ${!stack && r.category !== 'Keep' ? `<span class="flag">${labels[r.category]}</span>` : ''}
       </div>
       ${caption(r)}${controls(r)}
     </article>`
@@ -201,6 +223,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     const [auto, second] = list, best = list.find((r) => r.best)
     const other = mode === 'grid' ? second : selected === auto ? pinned || second : selected
     return `<div class="why">
+      ${btn('stacks', 'layers', 'All stacks', 'Return to one photo per group')}
       <span class="why-text">${icon('star', 16)}
         <span><b>Prelight picked ${titleOf(auto)}</b> over ${titleOf(other)}. ${esc(other.comparison)}</span>
       </span>
@@ -248,6 +271,9 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
         ${Object.entries(filters).map(([v, label]) => option(v, label, filter)).join('')}
       </select>
       ${groupNav}
+      ${groups.length && filter === 'all' && mode === 'grid'
+        ? btn('stack', 'layers', 'Stack groups', 'Show one pick per group and all ungrouped photos', `aria-pressed="${stacked}"`)
+        : ''}
       <span class="right"></span>
       ${btn('undo', 'undo', 'Undo', 'Undo last review change (Ctrl+Z)', disabled(!decisions.canUndo))}
       ${btn('fullscreen', full ? 'shrink' : 'expand', '', full ? 'Exit full screen (F)' : 'Full screen (F)')}
@@ -406,6 +432,13 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       case 'fullscreen': return fullscreen(!full)
       case 'undo': return edit(null, 'undo')
       case 'all': return browse('all')
+      case 'stack':
+        stacked = !stacked
+        stackScroll = 0
+        return browse('all', groupIndex, 'grid', selected)
+      case 'stacks':
+        stacked = true
+        return browse('all', groupIndex, 'grid', selected)
       case 'beforeGroup':
       case 'afterGroup': {
         const i = groupIndex + (action === 'beforeGroup' ? -1 : 1)
@@ -475,7 +508,19 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     else if (mode !== 'grid') view('grid')
     else done()
   }
+  // Mouse Back skips the intermediate zoom reset. WebView2 can also receive
+  // the button as a browser navigation key via mouse driver bindings.
+  root.onmousedown = root.onmouseup = root.onauxclick = (e) => {
+    if (e.button !== 3) return
+    e.preventDefault()
+    if (mode === 'single') view('grid')
+  }
   root.onkeydown = (e) => {
+    if (mode === 'single' && (e.key === 'BrowserBack' || (e.altKey && e.key === 'ArrowLeft'))) {
+      e.preventDefault()
+      view('grid')
+      return
+    }
     if (e.altKey || e.metaKey || e.target.matches('select, input')) return
     if (e.key === 'Enter' && e.target.matches('button')) return
     const key = e.key.toLowerCase()
@@ -503,6 +548,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       previews.stop()
       loupe.stop()
       root.onclick = root.onchange = root.oninput = root.oncancel = root.onkeydown = null
+      root.onmousedown = root.onmouseup = root.onauxclick = null
     },
   }
 }
