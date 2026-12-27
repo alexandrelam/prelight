@@ -225,6 +225,15 @@ p,
   gap: 16px;
   min-height: clamp(76px, 10.6vh, 96px);
 }
+main:has([data-setting]) {
+  padding-block: clamp(12px, 3vh, 40px);
+}
+main:has([data-setting]) .hero {
+  min-height: clamp(158px, 26vh, 318px);
+}
+main:has([data-setting]) .setting {
+  min-height: clamp(64px, 9.2vh, 96px);
+}
 .setting + .setting,
 .history-row + .history-row,
 .field + .field {
@@ -582,6 +591,12 @@ details p {
   }
 }
 @media (max-height: 740px) {
+  main:has([data-setting]) {
+    padding-block: 10px;
+  }
+  main:has([data-setting]) .hero {
+    padding-block: 15px;
+  }
   nav {
     height: 55px;
   }

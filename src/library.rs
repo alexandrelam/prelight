@@ -21,6 +21,7 @@ pub const CATEGORIES: [&str; 8] = [
 #[derive(Clone, Deserialize, Serialize, Debug)]
 pub struct Options {
     pub mode: i32,
+    pub grouping: u8,
     pub blur: i32,
     pub exposure: i32,
     pub similarity: i32,
@@ -35,6 +36,7 @@ pub struct Options {
 impl Options {
     pub fn validate(&self) -> Result<(), String> {
         if !(-1..=1).contains(&self.mode)
+            || self.grouping > 2
             || [self.blur, self.exposure, self.similarity]
                 .iter()
                 .any(|i| !(0..=100).contains(i))

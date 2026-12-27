@@ -217,19 +217,20 @@ pub fn rank(
     let time = |i: usize| feat(i).capture.time.unwrap_or_else(|| photos[i].time());
     // Keep the stricter movement threshold independent of visual grouping.
     let limit = 13. + (o.similarity as f32 - 50.) * 0.12 + o.mode as f32 * 1.5;
-    for (number, mut group) in groups.into_iter().filter(|g| g.len() > 1).enumerate() {
-        check(photos.len() + number)?;
-        let ratings: HashMap<_, _> = group
-            .iter()
-            .map(|&i| (i, Rating::new(feat(i), &photos[i], &result[i].category)))
-            .collect();
+    let mut ratings = HashMap::new();
+    for (number, batch) in groups.iter().enumerate() {
+        if number % 32 == 0 {
+            check(photos.len() + number)?;
+        }
+        for &i in batch {
+            ratings.insert(i, Rating::new(feat(i), &photos[i], &result[i].category));
+        }
+        if batch.len() == 1 {
+            continue;
+        }
+        let mut group = batch.clone();
         group.sort_by(|a, b| ratings[b].total.total_cmp(&ratings[a].total));
         let best = group[0];
-        for (index, &i) in group.iter().enumerate() {
-            result[i].rank = Some(index + 1);
-            let other = if i == best { group[1] } else { i };
-            result[i].comparison = Some(ratings[&best].explain(&ratings[&other]));
-        }
         let reference = feat(best);
         let mut seen = HashMap::new();
         let mut unique = HashSet::new();
@@ -253,13 +254,11 @@ pub fn rank(
         }
         for i in group {
             let row = &mut result[i];
-            row.group = Some(number + 1);
             let matched = data[i].digest.as_ref().and_then(|d| seen.insert(d, i));
             if retain.contains(&i) {
-                row.best = i == best;
                 let why = if row.category == "Keep" {
-                    if row.best {
-                        "Best technical balance of subject detail, exposure and noise".into()
+                    if i == best {
+                        "Strongest technical balance among closely matching takes".into()
                     } else {
                         "Retained by group minimum".into()
                     }
@@ -291,6 +290,31 @@ pub fn rank(
                 } else if row.category == "Keep" {
                     row.reason = "Alternate take with comparable quality. Kept in place.".into()
                 }
+            }
+        }
+    }
+
+    // Broader review groups can protect an additional pick, but never mark
+    // another photo for movement. Rank using the original technical flags.
+    let review = crate::scenes::review_groups(groups, photos, data, o, &mut check)?;
+    for (number, mut group) in review.into_iter().filter(|g| g.len() > 1).enumerate() {
+        check(photos.len() + number)?;
+        group.sort_by(|a, b| ratings[b].total.total_cmp(&ratings[a].total));
+        let best = group[0];
+        let mut kept = group
+            .iter()
+            .filter(|&&i| result[i].category == "Keep")
+            .count();
+        for (index, &i) in group.iter().enumerate() {
+            let row = &mut result[i];
+            row.group = Some(number + 1);
+            row.rank = Some(index + 1);
+            row.best = i == best;
+            let other = if row.best { group[1] } else { i };
+            row.comparison = Some(ratings[&best].explain(&ratings[&other]));
+            if (row.best || kept < o.minimum) && row.category != "Keep" {
+                row.set("Keep", format!("Kept for this group. {}", row.reason));
+                kept += 1;
             }
         }
     }

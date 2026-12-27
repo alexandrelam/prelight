@@ -83,6 +83,7 @@ const labels = {
 }
 const defaults = {
   mode: 0,
+  grouping: 1,
   blur: 50,
   exposure: 50,
   similarity: 50,
@@ -140,6 +141,11 @@ function popup(title, body, foot = '') {
   modal.showModal()
   modal.scrollTop = 0
 }
+function choices(key, names, first = 0) {
+  return '<div class="segment">' + names.map((name, i) =>
+    `<button data-setting="${key}" value="${first + i}" aria-pressed="${first + i === opt[key]}">${name}</button>`
+  ).join('') + '</div>'
+}
 function home() {
   report = null
   review?.dispose()
@@ -163,20 +169,15 @@ function home() {
       'gauge',
       'Sorting strength',
       'How selective Prelight should be.',
-      '<div class="segment">' +
-        ['Conservative', 'Balanced', 'Aggressive']
-          .map(
-            (s, i) =>
-              '<button data-mode="' +
-              (i - 1) +
-              '" aria-pressed="' +
-              (i - 1 === opt.mode) +
-              '">' +
-              s +
-              '</button>',
-          )
-          .join('') +
-        '</div>',
+      choices('mode', ['Conservative', 'Balanced', 'Aggressive'], -1),
+    ) +
+    setting(
+      'compare',
+      'Group similar shots',
+      opt.enabled.includes('Redundant')
+        ? 'Wider groups allow more changes in framing and pose.'
+        : 'Enable Similar shots in Advanced to group takes.',
+      choices('grouping', ['Tight', 'Broader', 'Widest']),
     ) +
     setting(
       'tree',
@@ -207,14 +208,15 @@ function home() {
     }
   }
   $('#start').onclick = analyze
-  $$('[data-mode]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        opt.mode = +b.dataset.mode
-        save()
-        $$('[data-mode]').forEach((x) => (x.ariaPressed = String(x === b)))
-      }),
-  )
+  $$('[data-setting]').forEach((b) => {
+    const key = b.dataset.setting
+    b.disabled = key === 'grouping' && !opt.enabled.includes('Redundant')
+    b.onclick = () => {
+      opt[key] = +b.value
+      save()
+      for (const x of b.parentElement.children) x.ariaPressed = String(x === b)
+    }
+  })
   $('#recursive').onchange = (e) => {
     opt.recursive = e.target.checked
     save()
@@ -319,6 +321,7 @@ function settings(org, reset = false) {
     opt = draft
     save()
     modal.close()
+    home()
   }
 }
 function duration(n) {

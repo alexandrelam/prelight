@@ -2,6 +2,7 @@ use super::*;
 pub fn options() -> Options {
     Options {
         mode: 0,
+        grouping: 1,
         blur: 50,
         exposure: 50,
         similarity: 50,
@@ -421,6 +422,36 @@ fn bounded_grouping_ten_thousand_shots() {
 }
 
 #[test]
+#[ignore = "Compare visual grouping presets using a prior audit's feature cache"]
+fn audit_grouping_presets() {
+    let cache = fs::read_to_string("target/audit/features-v1.jsonl").unwrap();
+    let frames: Vec<vision::Features> = cache
+        .lines()
+        .map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            serde_json::from_value(row["features"].clone()).unwrap()
+        })
+        .collect();
+    for grouping in 0..=2 {
+        let r = decisions(
+            frames.clone(),
+            Options {
+                grouping,
+                ..options()
+            },
+        );
+        let grouped = r.iter().filter(|d| d.group.is_some()).count();
+        let picks = r.iter().filter(|d| d.best).count();
+        let largest = r.iter().filter_map(|d| d.rank).max().unwrap_or_default();
+        println!(
+            "Preset {grouping}: {grouped}/{} grouped, {picks} groups, largest {largest}, {} singles",
+            r.len(),
+            r.len() - grouped
+        );
+    }
+}
+
+#[test]
 #[ignore = "Read-only diagnostics on a supplied library"]
 fn audit_groups() {
     let root = std::path::PathBuf::from(
@@ -488,6 +519,92 @@ fn handheld_burst_tolerates_movement_but_rejects_another_scene() {
     assert!(r[1].comparison.as_ref().unwrap().contains("detail"));
     assert_eq!(r[2].group, None);
     assert_eq!(r[3].group, None);
+}
+
+#[test]
+fn broader_review_joins_reframed_bursts_without_extra_rejections() {
+    let mut a = features(pattern());
+    a.capture.time = Some(1000);
+    for (i, p) in a.signature[..192].iter_mut().enumerate() {
+        *p = ((i * 43 + i / 9 * 65) % 137 + 50) as u8;
+    }
+    let mut b = a.clone();
+    b.capture.time = Some(1002);
+    b.hash ^= 0xaaaa_aaaa_aaaa_aaaa;
+    for row in b.signature[..192].chunks_mut(16) {
+        row.rotate_left(1);
+    }
+    b.focus -= 0.1;
+    let frames = vec![a.clone(), a.clone(), b.clone(), b.clone()];
+    let tight = decisions(
+        frames.clone(),
+        Options {
+            grouping: 0,
+            ..options()
+        },
+    );
+    assert_eq!(tight.iter().filter(|r| r.best).count(), 2);
+    let broad = decisions(frames, options());
+    assert!(broad.iter().all(|r| r.group == Some(1)));
+    assert_eq!(broad.iter().filter(|r| r.best).count(), 1);
+    for (before, after) in tight.iter().zip(&broad) {
+        assert!(after.category == "Keep" || after.category == before.category);
+    }
+
+    b.capture.time = Some(1020);
+    let pair = |opts| decisions(vec![a.clone(), b.clone()], opts);
+    assert!(pair(options())[0].group.is_none());
+    let mut widest = Options {
+        grouping: 2,
+        ..options()
+    };
+    assert!(pair(widest.clone())[0].best);
+    widest.enabled.retain(|c| c != "Redundant");
+    assert!(pair(widest)[0].group.is_none());
+    b.capture.time = Some(1300);
+    assert!(
+        decisions(
+            vec![a, b],
+            Options {
+                grouping: 2,
+                ..options()
+            }
+        )[0]
+        .group
+        .is_none()
+    );
+}
+
+#[test]
+fn widest_review_respects_scene_and_folder_boundaries() {
+    let tmp = tempdir().unwrap();
+    for folder in ["a", "b"] {
+        fs::create_dir(tmp.path().join(folder)).unwrap();
+        fs::write(tmp.path().join(folder).join("shot.jpg"), "fixture").unwrap();
+    }
+    let o = Options {
+        grouping: 2,
+        ..options()
+    };
+    let photos = library::scan(tmp.path(), &o, |_| Ok(())).unwrap().photos;
+    let mut a = features(pattern());
+    a.capture.time = Some(1000);
+    for (i, p) in a.signature[..192].iter_mut().enumerate() {
+        *p = if i < 96 { 35 } else { 190 };
+    }
+    let data: Vec<_> = (0..2)
+        .map(|_| rank::Analysis {
+            features: Some(a.clone()),
+            issue: None,
+            digest: None,
+        })
+        .collect();
+    let r = rank::rank(&photos, &data, &o, |_| Ok(())).unwrap();
+    assert!(r.iter().all(|r| r.group.is_none()));
+
+    let mut b = a.clone();
+    b.signature[..192].reverse();
+    assert!(decisions(vec![a, b], o).iter().all(|r| r.group.is_none()));
 }
 
 #[test]

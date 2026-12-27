@@ -39,15 +39,27 @@ fn alignment(a: &[u8], b: &[u8], dx: i32, dy: i32) -> (f32, f32) {
     (corr, residual / n)
 }
 
+fn comparable(a: &Features, b: &Features) -> bool {
+    (a.aspect / b.aspect - 1.).abs() <= 0.075
+        && !a.capture.small
+        && !b.capture.small
+        && a.spread.min(b.spread) >= 6.
+        && a.signature.len() == 216
+        && b.signature.len() == 216
+}
+
+fn color_distance(a: &Features, b: &Features) -> f32 {
+    a.signature[192..]
+        .iter()
+        .zip(&b.signature[192..])
+        .map(|(x, y)| x.abs_diff(*y) as f32)
+        .sum::<f32>()
+        / 24.
+}
+
 fn cost(a: &Features, b: &Features, seconds: i64, sensitivity: f32) -> f32 {
     let no = f32::INFINITY;
-    if (a.aspect / b.aspect - 1.).abs() > 0.075
-        || a.capture.small
-        || b.capture.small
-        || a.spread.min(b.spread) < 6.
-        || a.signature.len() != 216
-        || b.signature.len() != 216
-    {
+    if !comparable(a, b) {
         return no;
     }
     let bits = (a.hash ^ b.hash).count_ones();
@@ -73,12 +85,7 @@ fn cost(a: &Features, b: &Features, seconds: i64, sensitivity: f32) -> f32 {
     {
         return no;
     }
-    let color = a.signature[192..]
-        .iter()
-        .zip(&b.signature[192..])
-        .map(|(x, y)| x.abs_diff(*y) as f32)
-        .sum::<f32>()
-        / 24.;
+    let color = color_distance(a, b);
     if color > 10. + sensitivity * 3. {
         return no;
     }
@@ -196,4 +203,124 @@ pub fn group(
         }
     }
     Ok(groups)
+}
+
+// Compare the layout after a small camera shift. Correlation tolerates a
+// change in exposure, while residuals, color and edge directions limit
+// matches between different subjects against similar backgrounds.
+fn review_distance(a: &Features, b: &Features, wide: bool) -> f32 {
+    if !comparable(a, b) {
+        return f32::INFINITY;
+    }
+    let bits = (a.hash ^ b.hash).count_ones();
+    let color = color_distance(a, b);
+    if bits > 34 || color > 10. {
+        return f32::INFINITY;
+    }
+    let penalty = bits as f32 * 0.19 + color * 0.85;
+    let radius: i32 = if wide { 2 } else { 1 };
+    let mut best = f32::INFINITY;
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            let (corr, residual) = alignment(&a.signature, &b.signature, dx, dy);
+            if corr < 0.45 {
+                continue;
+            }
+            let shift = (dx.abs() + dy.abs()) as f32;
+            let score = (1. - corr) * 28. + residual * 0.55 + penalty + shift * 1.8;
+            best = best.min(score);
+        }
+    }
+    best
+}
+
+// Only combine complete sets after the stricter file decisions have been made.
+// The first and last takes keep a series of small steps from joining a long pan.
+pub fn review_groups(
+    groups: Vec<Vec<usize>>,
+    photos: &[Photo],
+    data: &[Analysis],
+    o: &Options,
+    check: &mut impl FnMut(usize) -> Result<(), String>,
+) -> Result<Vec<Vec<usize>>, String> {
+    if o.grouping == 0 || !o.on("Redundant") {
+        return Ok(groups);
+    }
+    let wide = o.grouping == 2;
+    let max_gap = if wide { 30 } else { 12 };
+    let max_span = if wide { 60 } else { 30 };
+    let limit = if wide { 30. } else { 25. } + (o.similarity as f32 - 50.) * 0.08;
+    let feat = |i: usize| data[i].features.as_ref().unwrap();
+    let time = |i: usize| feat(i).capture.time.unwrap_or_else(|| photos[i].time());
+    let folder = |i: usize| photos[i].primary().path.parent();
+    let distance = |i, j| review_distance(feat(i), feat(j), wide);
+    let mut sets: Vec<Vec<usize>> = Vec::new();
+    let mut recent = Vec::<usize>::new();
+    for (n, batch) in groups.into_iter().enumerate() {
+        if n % 32 == 0 {
+            check(photos.len() + n)?;
+        }
+        let first = batch[0];
+        let end = *batch.last().unwrap();
+        // Exact duplicates can span folders and long intervals. Do not use
+        // those sets as bridges for otherwise unrelated shots.
+        if time(end) - time(first) > max_span || batch.iter().any(|&i| folder(i) != folder(first)) {
+            sets.push(batch);
+            continue;
+        }
+        let mut nearest = None;
+        let mut best = f32::INFINITY;
+        for &id in recent.iter().rev() {
+            let set = &sets[id];
+            let anchor = set[0];
+            let last = *set.last().unwrap();
+            let gap = (time(first) - time(last)).abs();
+            if gap > max_gap
+                || time(end) - time(anchor) > max_span
+                || folder(first) != folder(anchor)
+            {
+                continue;
+            }
+            let mut cutoff = limit
+                - if gap <= 3 {
+                    0.
+                } else if gap <= 12 {
+                    4.
+                } else {
+                    8.
+                };
+            if feat(first).capture.time.is_none() || feat(last).capture.time.is_none() {
+                cutoff -= 4.;
+            }
+            let local = distance(last, first);
+            if local >= cutoff || local >= best {
+                continue;
+            }
+            if (anchor != last || first != end) && distance(anchor, end) >= limit + 4. {
+                continue;
+            }
+            nearest = Some(id);
+            best = local;
+        }
+        let id = if let Some(id) = nearest {
+            // Tight groups can overlap in time. Keep the latest take at the tail.
+            let set = &mut sets[id];
+            let tail = set.len() - 1;
+            set.extend(batch);
+            let last = set.len() - 1;
+            if time(set[tail]) > time(set[last]) {
+                set.swap(tail, last);
+            }
+            recent.retain(|&other| other != id);
+            id
+        } else {
+            sets.push(batch);
+            sets.len() - 1
+        };
+        recent.push(id);
+        if recent.len() > 6 {
+            recent.remove(0);
+        }
+    }
+    Ok(sets)
 }

@@ -13,6 +13,11 @@
     opt = structuredClone(defaults)
     folder = TEST_PATH
     home()
+    const grouping = (v) => $('[data-setting="grouping"][value="' + v + '"]')
+    if (grouping(1).ariaPressed !== 'true') throw Error('Broader should be the default')
+    grouping(2).click()
+    if (opt.mode !== 0 || opt.grouping !== 2 || JSON.parse(localStorage.settings).grouping !== 2)
+      throw Error('Grouping must persist independently of sorting strength')
     $('#advanced').click()
     if (!$('#minimum') || !modal.open) throw Error('Advanced settings missing')
     $('#save').click()
@@ -21,6 +26,7 @@
     $('#save').click()
     $('#start').click()
     await waitFor(() => $('#apply'), 'summary')
+    if (report.options.grouping !== 2) throw Error('Grouping choice did not reach analysis')
     if (report.rows.length !== 5 || report.rows.filter(moving).length !== 4)
       throw Error('Incorrect summary')
 

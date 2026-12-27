@@ -47,7 +47,15 @@ After analysis, choose **Review photos** for the whole shoot or **View groups** 
 
 ## Similar shots and Lightroom Classic
 
-For a portrait session or burst, start with **Balanced** and leave **Advanced → Similar shots** enabled. Groups appear in technical rank order. The explanation identifies the biggest scoring advantage of the automatic pick over the runner-up or the take under inspection. Ties are labeled. Raise **Similarity** to allow larger differences in framing and movement. Lower it to separate more compositions.
+For a portrait session or burst, start with **Balanced** and leave **Advanced → Similar shots** enabled. Use **Group similar shots** on the home screen to choose which photos to compare. Run a new analysis after changing it.
+
+- **Tight** uses the original grouping rules.
+- **Broader** is the default. It joins visually similar sets taken up to 12 seconds apart, allowing changes in pose, exposure and framing.
+- **Widest** looks up to 30 seconds between sets and allows larger camera shifts. Check for different subjects against similar backgrounds.
+
+The extra pass checks both ends of a sequence and stays within the same folder. It can keep additional picks. It never adds rejections. **Sorting strength** and **Advanced → Similarity** still affect the initial matching and file decisions.
+
+Groups appear in technical rank order. The explanation identifies the biggest scoring advantage of the automatic pick over the runner-up or the take under inspection. Ties are labeled.
 
 Prelight chooses **one best shot per group** even when the file organization settings keep multiple good frames. A pick is a technical recommendation. Facial expressions and closed eyes are not scored. A near match is an alternate take. Exact duplicates require identical file contents. Movement decisions have stricter criteria than grouping.
 
