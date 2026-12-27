@@ -31,7 +31,9 @@ To keep all takes together on disk and browse the picks in Lightroom Classic, us
 1. Choose **Lightroom Classic → Export groups** on the analysis summary. Save the small `.prelight` file outside the photo folder. It contains local paths and group assignments. **Skip Apply organization** for this workflow. Moving the photos invalidates the paths.
 2. In Lightroom Classic, use **Import → Add** on the source folder if the shots are not already in the catalog. Keep the original paths and names.
 3. In **File → Plug-in Manager → Add**, select the supplied `Prelight.lrplugin` directory once. Keep it where you installed it.
-4. Choose **Library → Plug-in Extras → Import Prelight groups**, open the `.prelight` file and confirm. The plug-in matches ARW first, then JPEG if needed. If a grouped shot is missing, it stops before writing any collections.
+4. Choose **Library → Plug-in Extras → Import Prelight groups…**, open the `.prelight` file and confirm. The grey **Prelight Groups** heading sits above the clickable command. The plug-in matches ARW first, then JPEG if needed. If a grouped shot is missing, it stops before writing any collections.
+
+Plug-in version 0.2.0.2 also registers the command under **File → Plug-in Extras**. If Plug-in Manager still lists 0.2.0.1 after updating, select **Prelight Groups**, expand **Plug-in Author Tools** and click **Reload Plug-in**. You can also restart Lightroom Classic.
 
 The plug-in creates a new [Lightroom Classic collection set](https://helpx.adobe.com/lightroom-classic/desktop/organize-photos-in-lightroom-classic/photo-collections.html) with **Best shots**, **Other takes** and **Groups**. Each numbered collection includes the whole group and names its pick. Singles remain in their normal folder. Repeat imports create separate sets. There is no live sync. The groups appear in the Collections panel and leave existing folder stacks alone. No photo moves, star ratings, flags or XMP changes are needed. The plug-in requires Lightroom Classic.
 

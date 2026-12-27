@@ -7,6 +7,11 @@ local data = "Prelight\t1\tTravel\n" ..
     "2\tpick\t\tC:\\Trip\\C.JPG\n" ..
     "2\ttake\tC:\\Trip\\D.ARW\t\n"
 local info = dofile("Prelight.lrplugin/Info.lua")
+-- File and Library have separate Plug-in Extras submenus.
+for _, key in ipairs({"LrExportMenuItems", "LrLibraryMenuItems"}) do
+    local item = assert(info[key] and info[key][1], "Missing menu registration: " .. key)
+    assert(item.title == "Import Prelight groups..." and item.file == "Import.lua", key)
+end
 local script = "Prelight.lrplugin/" .. info.LrLibraryMenuItems[1].file
 local collections, active, errorText, missing, wrote, rawMissing = {}, nil, nil, nil, false, nil
 local catalog = {}
