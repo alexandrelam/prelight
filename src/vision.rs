@@ -165,7 +165,7 @@ pub fn extract(frame: Frame) -> Features {
 impl Features {
     // Measure the same subject region across the burst. A high-contrast
     // fence at the edge should not decide between two similar portraits.
-    pub fn pick_score(&self) -> f32 {
+    fn subject_detail(&self) -> f32 {
         let (cx, cy) = self.capture.target.unwrap_or((0.5, 0.5));
         let mut detail = 0.;
         let mut weight = 0.;
@@ -178,23 +178,34 @@ impl Features {
                 weight += w;
             }
         }
-        let subject = if weight > 0.5 {
+        if weight > 0.5 {
             detail / weight
         } else {
             self.focus
-        };
-        let iso_penalty = (self.capture.iso / 400.).max(1.).log2().min(6.);
-        self.score() * 0.55 + subject * 73. - iso_penalty - 12. * (self.whites + self.blacks)
+        }
+    }
+    fn detail(&self) -> f32 {
+        125. * self.focus + 40. * self.background
+    }
+    fn motion_penalty(&self) -> f32 {
+        if self.direction > 0.72 && self.focus < 0.47 {
+            4.
+        } else {
+            0.
+        }
     }
     pub fn score(&self) -> f32 {
-        125. * self.focus + 40. * self.background
-            - 1.8 * self.noise
-            - 14. * (self.blacks + self.whites)
-            - if self.direction > 0.72 && self.focus < 0.47 {
-                4.
-            } else {
-                0.
-            }
+        self.detail() - 1.8 * self.noise - 14. * (self.blacks + self.whites) - self.motion_penalty()
+    }
+    // Keep the contributions used for ranking available for pairwise explanations.
+    pub fn pick_factors(&self) -> [f32; 5] {
+        [
+            self.detail() * 0.55 + self.subject_detail() * 73.,
+            -1.8 * self.noise * 0.55,
+            -(14. * 0.55 + 12.) * (self.blacks + self.whites),
+            -self.motion_penalty() * 0.55,
+            -(self.capture.iso / 400.).max(1.).log2().min(6.),
+        ]
     }
     pub fn distance(&self, other: &Self) -> f32 {
         if (self.aspect / other.aspect - 1.).abs() > 0.09 {

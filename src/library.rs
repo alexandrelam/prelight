@@ -7,7 +7,7 @@ use std::{
 };
 
 pub const MARKER: &str = ".prelight-output";
-pub const CATEGORIES: [&str; 7] = [
+pub const CATEGORIES: [&str; 8] = [
     "Blur",
     "Exposure",
     "Noise",
@@ -15,6 +15,7 @@ pub const CATEGORIES: [&str; 7] = [
     "Duplicates",
     "Redundant",
     "Uncertain",
+    "Manual",
 ];
 
 #[derive(Clone, Deserialize, Serialize, Debug)]

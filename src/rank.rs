@@ -11,6 +11,8 @@ pub struct Decision {
     pub reason: String,
     pub group: Option<usize>,
     pub best: bool,
+    pub rank: Option<usize>,
+    pub comparison: Option<String>,
 }
 impl Decision {
     fn new(category: &str, reason: impl Into<String>) -> Self {
@@ -19,6 +21,8 @@ impl Decision {
             reason: reason.into(),
             group: None,
             best: false,
+            rank: None,
+            comparison: None,
         }
     }
     fn set(&mut self, cat: &str, why: impl Into<String>) {
@@ -145,6 +149,58 @@ fn initial(p: &Photo, a: &Analysis, o: &Options) -> Decision {
     flag("Keep", "No strong technical issue detected")
 }
 
+struct Rating {
+    factors: [f32; 8],
+    total: f32,
+}
+
+impl Rating {
+    fn new(f: &Features, photo: &Photo, category: &str) -> Self {
+        let [detail, noise, exposure, motion, iso] = f.pick_factors();
+        let factors = [
+            detail,
+            noise,
+            exposure,
+            motion,
+            iso,
+            if photo.edited() { 3. } else { 0. },
+            if photo.raw().is_some() { 2. } else { 0. },
+            match category {
+                "Keep" => 0.,
+                "Uncertain" => -8.,
+                _ => -40.,
+            },
+        ];
+        Self {
+            total: factors.iter().sum(),
+            factors,
+        }
+    }
+
+    fn explain(&self, other: &Self) -> String {
+        let gap = self.total - other.total;
+        if gap < 0.001 {
+            return "Technical tie. Prelight chose the first matching take.".into();
+        }
+        let reasons = [
+            "stronger fine detail",
+            "lower estimated noise",
+            "less clipping",
+            "less evidence of motion blur",
+            "a smaller ISO penalty",
+            "an existing edit",
+            "an available RAW file",
+            "fewer technical concerns",
+        ];
+        let advantage = |i: usize| self.factors[i] - other.factors[i];
+        let i = (0..reasons.len())
+            .max_by(|&a, &b| advantage(a).total_cmp(&advantage(b)))
+            .unwrap();
+        let lead = if gap < 1. { "A close call. " } else { "" };
+        format!("{lead}The biggest advantage was {}.", reasons[i])
+    }
+}
+
 pub fn rank(
     photos: &[Photo],
     data: &[Analysis],
@@ -163,18 +219,17 @@ pub fn rank(
     let limit = 13. + (o.similarity as f32 - 50.) * 0.12 + o.mode as f32 * 1.5;
     for (number, mut group) in groups.into_iter().filter(|g| g.len() > 1).enumerate() {
         check(photos.len() + number)?;
-        let rating = |i: usize| {
-            feat(i).pick_score()
-                + if photos[i].edited() { 3. } else { 0. }
-                + if photos[i].raw().is_some() { 2. } else { 0. }
-                - match result[i].category.as_str() {
-                    "Keep" => 0.,
-                    "Uncertain" => 8.,
-                    _ => 40.,
-                }
-        };
-        group.sort_by(|&a, &b| rating(b).total_cmp(&rating(a)));
+        let ratings: HashMap<_, _> = group
+            .iter()
+            .map(|&i| (i, Rating::new(feat(i), &photos[i], &result[i].category)))
+            .collect();
+        group.sort_by(|a, b| ratings[b].total.total_cmp(&ratings[a].total));
         let best = group[0];
+        for (index, &i) in group.iter().enumerate() {
+            result[i].rank = Some(index + 1);
+            let other = if i == best { group[1] } else { i };
+            result[i].comparison = Some(ratings[&best].explain(&ratings[&other]));
+        }
         let reference = feat(best);
         let mut seen = HashMap::new();
         let mut unique = HashSet::new();

@@ -20,9 +20,31 @@ cargo test --release --locked native_round_trip -- --ignored
 
 The last command needs an interactive Windows session with WebView2. It drives a hidden app window against temporary generated photos and an isolated profile. Normal tests use temporary directories and synthetic JPEG and TIFF fixtures.
 
+## Reviewing photos
+
+After analysis, choose **Review photos** for the whole shoot or **View groups** for similar takes. Click a reason in the summary to start with just those photos. Use the filter to see **My changes**, **Group picks**, keepers or flagged photos. The size slider changes how many photos fit across the window.
+
+- Click a photo to enlarge it. Click again to zoom into a specific spot, scroll for finer control and drag to pan. Detail previews use up to 2,560 pixels on the long edge. RAW-only photos use the embedded JPEG.
+- Choose **Compare** in a group to put the pick on the left. Browse alternatives on the right with the arrow keys or filmstrip. Zoom and pan are linked. To compare any two photos, hover over a grid photo and click its pin, then choose the other photo in the filmstrip. Click **Pinned** to swap sides.
+- **Keep** leaves a photo in place. **Reject** assigns it to Manual rejects, which move to `_Rejected\Manual` by default. Change this in **Customize** before analysis. The **Stay** and **Move** labels reflect your settings. Use the information button for measurements, paired files and the full category list.
+- **Pick** marks one favorite per group for Lightroom and keeps it. The previous favorite stays kept until you change its category. If you reject the pick, Prelight selects the highest-ranked remaining keeper. You can reject a whole group. **Find missing picks** takes you to groups that need a keeper before Lightroom export.
+- **Undo** reverses the last review change. **Reset group** restores the original pick and categories for a group. **Summary** returns to the updated move plan. Review edits last for the current analysis. Starting another analysis or closing the app clears them. Only **Apply organization** moves files.
+
+| Shortcut | Action |
+| --- | --- |
+| F or F11 | Toggle full screen |
+| G, Enter, C | Grid, single photo, compare |
+| Left / right | Browse photos or change the unpinned side |
+| [ / ] | Previous / next group |
+| K, X, P | Keep, reject, pick the active photo |
+| I | Details and category |
+| +, −, 0 | Zoom in, zoom out, fit |
+| Ctrl+Z | Undo a review change |
+| Esc | Reset zoom, return to grid, then return to summary |
+
 ## Similar shots and Lightroom Classic
 
-For a portrait session or burst, start with **Balanced** and leave **Advanced → Similar shots** enabled. Choose **View groups** in the summary to compare one group at a time. The pick appears first. **Make pick** changes the selection for export and keeps the selected shot in place. The other photos remain available. Raise **Similarity** to allow larger differences in framing and movement. Lower it to separate more compositions.
+For a portrait session or burst, start with **Balanced** and leave **Advanced → Similar shots** enabled. Groups appear in technical rank order. The explanation identifies the biggest scoring advantage of the automatic pick over the runner-up or the take under inspection. Ties are labeled. Raise **Similarity** to allow larger differences in framing and movement. Lower it to separate more compositions.
 
 Prelight chooses **one best shot per group** even when the file organization settings keep multiple good frames. A pick is a technical recommendation. Facial expressions and closed eyes are not scored. A near match is an alternate take. Exact duplicates require identical file contents. Movement decisions have stricter criteria than grouping.
 
@@ -76,6 +98,7 @@ Keep `%LOCALAPPDATA%\photo.prelight.desktop\operations` intact. It contains the 
 - `src/analysis.rs` runs the worker pool, cache and progress tracking.
 - `src/sorting.rs` owns preflight, journaling, moves, recovery and undo.
 - `src/main.rs` exposes the Tauri commands used by `ui/`.
+- `ui/review.js` manages review decisions, navigation and comparison. `ui/previews.js` handles thumbnail caching and synchronized zoom.
 
 ## License
 

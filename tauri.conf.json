@@ -10,7 +10,7 @@
       "width": 1140, "height": 820, "minWidth": 780, "minHeight": 620, "center": true, "theme": "Dark", "backgroundColor": "#111214"
     }],
     "security": {
-      "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:default"]}],
+      "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:default","core:window:allow-set-fullscreen","core:window:allow-is-fullscreen"]}],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }
   },

@@ -138,9 +138,9 @@ async fn thumbnail(state: State<'_, Shared>, index: usize, large: bool) -> Resul
     let report = report(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         let photo = report.photos.get(index).ok_or("Unknown photo")?;
-        let frame = media::load(photo, if large { 1500 } else { 320 })?;
+        let frame = media::load(photo, if large { 2560 } else { 640 })?;
         let mut bytes = vec![];
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 86)
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, if large { 93 } else { 86 })
             .encode_image(&frame.rgb)
             .map_err(|e| e.to_string())?;
         Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))

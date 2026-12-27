@@ -6,6 +6,15 @@ const main = $('main'),
   actions = $('#actions'),
   modal = $('#modal')
 const icons = {
+  single: 'M3 4h18v16H3z M3 16l5-5 5 5 3-3 5 5 M15 8h.1',
+  compare: 'M3 4h7v16H3z M14 4h7v16h-7z',
+  expand: 'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',
+  shrink: 'M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6',
+  star: 'm12 2 3 6.5 7 .9-5.2 4.9 1.4 7-6.2-3.5-6.2 3.5 1.4-7L2 9.4l7-.9Z',
+  info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 11v6 M12 7v.1',
+  plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
+  pin: 'M8 3h8l-1 7 4 4v1H5v-1l4-4zM12 15v7',
   history: 'M3 11a9 9 0 1 1 2.7 7 M3 5v6h6 M12 7v5l3 2',
   help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14 M12 17v.1',
   folder:
@@ -60,7 +69,7 @@ const bytes = (b) =>
     : b >= 1048576
       ? (b / 1048576).toFixed(1) + ' MB'
       : Math.ceil(b / 1024) + ' KB'
-const cats = ['Blur', 'Exposure', 'Noise', 'Other', 'Duplicates', 'Redundant', 'Uncertain']
+const cats = ['Blur', 'Exposure', 'Noise', 'Other', 'Duplicates', 'Redundant', 'Uncertain', 'Manual']
 const labels = {
   Keep: 'Keep',
   Blur: 'Blur & focus',
@@ -70,6 +79,7 @@ const labels = {
   Duplicates: 'Duplicates',
   Redundant: 'Redundant',
   Uncertain: 'Uncertain',
+  Manual: 'Manual rejects',
 }
 const defaults = {
   mode: 0,
@@ -78,23 +88,22 @@ const defaults = {
   similarity: 50,
   minimum: 1,
   enabled: cats.slice(0, 6),
-  moves: cats.slice(0, 6),
+  moves: [...cats.slice(0, 6), 'Manual'],
+  manualConfigured: true,
   recursive: true,
   rejected: '_Rejected',
   uncertain: '_Uncertain',
   separate: true,
 }
-let opt = { ...defaults, ...JSON.parse(localStorage.getItem('settings') || '{}') }
+const saved = JSON.parse(localStorage.getItem('settings') || '{}')
+let opt = { ...defaults, ...saved }
+if (saved.moves && !saved.manualConfigured) opt.moves = [...saved.moves, 'Manual']
 let folder = '',
   report = null,
   busy = false,
   paused = false,
-  filter = '',
-  page = 0,
-  review = false,
-  groupIndex = 0,
-  toastTimer,
-  version = 0
+  review,
+  toastTimer
 const save = () => localStorage.setItem('settings', JSON.stringify(opt))
 const button = (id, label, style = '', symbol = '') =>
   '<button id="' + id + '" class="' + style + '">' + (symbol ? icon(symbol) : '') + label + '</button>'
@@ -116,8 +125,7 @@ function toast(e) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (t.hidden = true), 11000)
 }
-function popup(title, body, foot = '', large = false) {
-  modal.className = large ? 'large' : ''
+function popup(title, body, foot = '') {
   modal.innerHTML =
     '<div class="top split"><h2 class="truncate">' +
     esc(title) +
@@ -134,11 +142,8 @@ function popup(title, body, foot = '', large = false) {
 }
 function home() {
   report = null
-  version++
-  review = false
-  groupIndex = 0
-  filter = ''
-  page = 0
+  review?.dispose()
+  review = null
   main.innerHTML =
     '<div class="hero"><h1 class="truncate">' +
     (folder ? esc(basename(folder)) : 'New analysis') +
@@ -274,7 +279,7 @@ function settings(org, reset = false) {
     body +
       '<div class="checks">' +
       cats
-        .slice(0, org ? 7 : 6)
+        .slice(0, org ? cats.length : 6)
         .map(
           (c) =>
             '<label><input type="checkbox" value="' +
@@ -323,7 +328,6 @@ async function operation(title, cmd, args, ok, fail) {
   if (busy) return
   busy = true
   paused = false
-  version++
   $('#toast').hidden = true
   const running = cmd === 'analyze'
   modal.close()
@@ -388,15 +392,7 @@ function analyze() {
     { folder, options: opt },
     (r) => {
       report = r
-      r.rows.forEach((v, i) => {
-        v.id = i
-        v.original = v.category
-        v.autoPick = v.best
-      })
-      r.groups = []
-      for (const row of r.rows) {
-        if (row.group) (r.groups[row.group - 1] ??= []).push(row)
-      }
+      review = createReview(r, { call, labels, moving, results, icon, esc, basename, bytes, fmt })
       results()
     },
     home,
@@ -405,7 +401,6 @@ function analyze() {
 
 const moving = (r) => !r.locked && report.options.moves.includes(r.category)
 function results() {
-  version++
   const { rows, errors, cached } = report
   const proposed = rows.filter(moving)
   const amount = proposed.reduce((a, r) => a + r.bytes, 0)
@@ -414,6 +409,7 @@ function results() {
   )
   const failures = cats.slice(0, 4).reduce((a, c) => a + counts[c], 0)
   const groups = report.groups.length
+  const picks = rows.filter((r) => r.best).length
   const grouped = rows.filter((r) => r.group).length
   const stat = (v, k, c) =>
     '<div class="stat" style="--color:' + c + '"><strong>' + fmt(v) + '</strong>' + k + '</div>'
@@ -428,29 +424,26 @@ function results() {
     '<section class="panel stats">' +
     stat(rows.length, 'Photos analyzed', '#9ca1b3') +
     stat(groups, 'Similar groups', '#ac93f3') +
-    stat(groups, 'Best shots', '#84cba8') +
-    stat(grouped - groups, 'Other takes', '#ac93f3') +
+    stat(picks, 'Best shots', '#84cba8') +
+    stat(grouped - picks, 'Other takes', '#ac93f3') +
     stat(failures, 'Technical issues', '#e69e90') +
     stat(counts.Uncertain, 'Uncertain', '#dfbc84') +
     stat(counts.Duplicates, 'Exact duplicates', '#ac93f3') +
     stat(bytes(amount), 'Potential recovery', '#9ca1b3') +
     '</section>' +
-    (groups
-      ? '<section class="panel burstSummary"><div><h3>' +
-        fmt(grouped) +
-        ' photos grouped · one pick per group</h3>' +
-        '<p>Compare the takes or send the groups to Lightroom Classic without moving files.</p></div>' +
-        '<div class="row">' +
-        button('groups', 'View groups', '', 'grid') +
-        button('export', 'Lightroom Classic', 'primary') +
-        '</div></section>'
-      : '') +
-    '<div id="groupsPane"></div>' +
-    '<div class="heading"><h2>Proposed organization</h2>' +
-    button('review', review ? 'Hide previews' : 'Review photos', 'link', 'grid') +
-    '</div>' +
-    '<div class="panel">' +
-    cats
+    '<section class="panel burstSummary"><div><h3>' +
+    (groups ? fmt(grouped) + ' photos in similar groups' : 'Review your photos') +
+    '</h3><p>' +
+    (picks < groups
+      ? fmt(groups - picks) + ' without a pick. Choose a keeper in each group to export.'
+      : 'Check details, compare takes and change what stays.') +
+    '</p></div><div class="row">' +
+    (groups ? button('export', 'Lightroom Classic') + button('groups', 'View groups', '', 'layers') : '') +
+    button('review', 'Review photos', 'primary', 'grid') +
+    '</div></section><div class="heading"><h2>Proposed organization</h2>' +
+    button('kept', fmt(counts.Keep) + ' kept', 'link', 'check') +
+    '</div><div class="panel">' +
+    cats.filter((c) => c !== 'Manual' || counts.Manual)
       .map((c) => {
         const dest =
           c === 'Uncertain'
@@ -477,8 +470,7 @@ function results() {
         ' analysis warnings and errors</summary><p>' +
         errors.map(esc).join('<br>') +
         '</p></details>'
-      : '') +
-    '<div id="reviewPane"></div>'
+      : '')
   actions.innerHTML =
     '<div><h3>' +
     fmt(proposed.length) +
@@ -491,15 +483,9 @@ function results() {
   $('#apply').disabled = !proposed.length
   $('#new').onclick = home
   if (groups) {
-    $('#groups').onclick = () => {
-      const active = review && filter === 'groups'
-      review = !active
-      page = 0
-      filter = active ? '' : 'groups'
-      results()
-      if (review) showPane()
-    }
-    $('#export').onclick = lightroom
+    $('#groups').onclick = () => review.open('groups')
+    $('#export').onclick = picks === groups ? lightroom : () => review.open('missing')
+    if (picks < groups) $('#export').textContent = 'Find missing picks'
   }
   $('#apply').onclick = () =>
     operation(
@@ -509,31 +495,9 @@ function results() {
       (id) => complete(proposed.length, rows.length, id),
       results,
     )
-  $('#review').onclick = () => {
-    review = !review || filter === 'groups'
-    filter = ''
-    page = 0
-    results()
-    if (review) showPane()
-  }
-  $$('[data-filter]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        review = true
-        filter = b.dataset.filter
-        page = 0
-        results()
-        showPane()
-      }),
-  )
-  if (review && filter === 'groups') renderGroups()
-  else if (review) renderReview()
-}
-function showPane() {
-  $(filter === 'groups' ? '#groupsPane' : '#reviewPane').scrollIntoView({
-    behavior: 'smooth',
-    block: 'start',
-  })
+  $('#review').onclick = () => review.open('all')
+  $('#kept').onclick = () => review.open('Keep')
+  $$('[data-filter]').forEach((b) => (b.onclick = () => review.open(b.dataset.filter)))
 }
 function lightroom() {
   popup(
@@ -569,326 +533,9 @@ function lightroom() {
     }
   }
 }
-function renderGroups() {
-  const sets = report.groups,
-    set = sets[groupIndex]
-  $('#groups').textContent = 'Hide groups'
-  $('#review').textContent = 'Review photos'
-  const size = 12,
-    pages = Math.ceil(set.length / size)
-  page = Math.min(page, pages - 1)
-  const picked = set.find((r) => r.best)
-  const cards = [picked, ...set.filter((r) => !r.best)].slice(page * size, (page + 1) * size)
-  $('#groupsPane').innerHTML =
-    '<div class="heading"><div class="row">' +
-    '<select aria-label="Similar group" id="chooseGroup">' +
-    sets
-      .map(
-        (list, i) =>
-          '<option value="' +
-          i +
-          '" ' +
-          (i === groupIndex ? 'selected' : '') +
-          '>Group ' +
-          (i + 1) +
-          ' · ' +
-          list.length +
-          ' photos</option>',
-      )
-      .join('') +
-    '</select>' +
-    '<span class="best truncate">Pick · ' +
-    esc(basename(picked.name)) +
-    '</span></div>' +
-    '<div class="row">' +
-    button('beforeGroup', 'Previous', '', 'back') +
-    button('afterGroup', 'Next group ' + icon('arrow')) +
-    '</div></div>' +
-    '<div class="grid">' +
-    cards
-      .map(
-        (r) =>
-          '<article class="card panel take ' +
-          (r.best ? 'winner' : '') +
-          '">' +
-          '<button class="preview" data-preview="' +
-          r.id +
-          '">' +
-          picture(r) +
-          '</button><div class="cardbody">' +
-          '<h3 class="truncate" title="' +
-          esc(r.name) +
-          '">' +
-          esc(basename(r.name)) +
-          '</h3>' +
-          (r.best
-            ? '<span class="best">' +
-              icon('check') +
-              (r.autoPick ? 'Best shot' : 'Your pick') +
-              '</span>'
-            : '<button class="link" data-pick="' + r.id + '">Make pick</button>') +
-          '</div></article>',
-      )
-      .join('') +
-    '</div>' +
-    (pages > 1
-      ? '<div class="row pager">' +
-        button('earlier', 'Previous takes') +
-        (page + 1) +
-        ' / ' +
-        pages +
-        button('later', 'More takes') +
-        '</div>'
-      : '') +
-    '<p class="muted groupNote">Picks favor detail, exposure and low noise. Other takes stay available. File moves are listed separately below.</p>'
-  const jump = (index, p = 0) => {
-    groupIndex = index
-    page = p
-    version++
-    renderGroups()
-    showPane()
-  }
-  $('#chooseGroup').onchange = (e) => jump(+e.target.value)
-  $('#beforeGroup').disabled = !groupIndex
-  $('#afterGroup').disabled = groupIndex === sets.length - 1
-  $('#beforeGroup').onclick = () => jump(groupIndex - 1)
-  $('#afterGroup').onclick = () => jump(groupIndex + 1)
-  if (pages > 1) {
-    $('#earlier').disabled = !page
-    $('#later').disabled = page === pages - 1
-    $('#earlier').onclick = () => jump(groupIndex, page - 1)
-    $('#later').onclick = () => jump(groupIndex, page + 1)
-  }
-  $$('[data-pick]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        const next = report.rows[+b.dataset.pick]
-        picked.best = false
-        next.best = true
-        next.category = 'Keep'
-        page = 0
-        results()
-      }),
-  )
-  bindPreviews()
-}
-const queue = []
-let loading = 0
-function pump() {
-  while (loading < 3 && queue.length) {
-    const item = queue.shift()
-    if (!item.img.isConnected || item.id !== version) continue
-    loading++
-    call('thumbnail', { index: item.index, large: item.large })
-      .then((src) => {
-        if (item.img.isConnected) {
-          item.img.src = src
-          item.img.hidden = false
-        }
-      })
-      .catch(() => {
-        item.img.parentElement.querySelector('span').textContent = 'Preview unavailable'
-      })
-      .finally(() => {
-        loading--
-        pump()
-      })
-  }
-}
-function thumbs(large = false) {
-  const list = $$(large ? 'dialog img[data-id]' : '.card img[data-id]').map((img) => ({
-    img,
-    index: +img.dataset.id,
-    large,
-    id: version,
-  }))
-  if (large) queue.unshift(...list)
-  else queue.push(...list)
-  pump()
-}
-const picture = (r) =>
-  '<span>Loading…</span><img hidden data-id="' + r.id + '" alt="' + esc(r.name) + '">'
-function measurements(r) {
-  const m = r.measurements
-  if (!m) return ''
-  const notes = []
-  if (m.iso) notes.push('ISO ' + m.iso)
-  if (m.shutter)
-    notes.push((m.shutter < 0.5 ? '1/' + Math.round(1 / m.shutter) : +m.shutter.toFixed(2)) + ' s')
-  if (m.zone !== null) {
-    const region = (v) => (v < 3 ? 0 : v < 5 ? 1 : 2)
-    const position = [
-      'upper left',
-      'top center',
-      'upper right',
-      'middle left',
-      'center',
-      'middle right',
-      'lower left',
-      'bottom center',
-      'lower right',
-    ]
-    notes.push('Strongest detail in the ' + position[region(m.zone >> 3) * 3 + region(m.zone % 8)])
-  }
-  notes.push(
-    (100 * m.shadow).toFixed(1) + '% near black',
-    (100 * m.highlight).toFixed(1) + '% near white',
-  )
-  if (m.noise > 5) notes.push('Estimated noise ' + m.noise.toFixed(1) + ' levels')
-  return '<p>' + notes.join(' · ') + '</p>'
-}
-function detail(r) {
-  return (
-    '<div class="muted">' +
-    (r.group
-      ? 'Group ' + r.group + (r.best ? ' · <span class="best">Best shot</span>' : '') + ' · '
-      : '') +
-    bytes(r.bytes) +
-    ' · ' +
-    (moving(r) ? 'Move' : 'Stay') +
-    '</div>' +
-    '<p>' +
-    esc(
-      r.best !== r.autoPick
-        ? r.best
-          ? 'Your pick for this group.'
-          : 'Original automatic pick. You chose another take.'
-        : r.reason,
-    ) +
-    '</p><select aria-label="Recommendation" data-row="' +
-    r.id +
-    '" ' +
-    (r.locked ? 'disabled' : '') +
-    '>' +
-    Object.keys(labels)
-      .map(
-        (k) =>
-          '<option value="' +
-          k +
-          '" ' +
-          (k === r.category ? 'selected' : '') +
-          '>' +
-          labels[k] +
-          (k === r.original ? ' · Auto' : '') +
-          '</option>',
-      )
-      .join('') +
-    '</select>'
-  )
-}
-function bindSelect(selector) {
-  $$(selector).forEach(
-    (s) =>
-      (s.onchange = () => {
-        const r = report.rows[+s.dataset.row]
-        r.category = s.value
-        if (modal.open) modal.close()
-        results()
-      }),
-  )
-}
-function renderReview() {
-  const rows = report.rows.filter(
-    (r) => filter === 'all' || (filter ? r.category === filter : r.category !== 'Keep'),
-  )
-  const pages = Math.max(1, Math.ceil(rows.length / 12))
-  page = Math.min(page, pages - 1)
-  const options = {
-    '': 'All flagged',
-    ...(report.groups.length ? { groups: 'Similar groups' } : {}),
-    all: 'All photos',
-    ...labels,
-  }
-  $('#reviewPane').innerHTML =
-    '<div class="heading"><h2>Photo review · ' +
-    fmt(rows.length) +
-    '</h2><select aria-label="Review filter" id="filter">' +
-    Object.entries(options)
-      .map(
-        ([v, k]) =>
-          '<option value="' + v + '" ' + (filter === v ? 'selected' : '') + '>' + k + '</option>',
-      )
-      .join('') +
-    '</select></div>' +
-    (rows.length
-      ? '<div class="grid">' +
-        rows
-          .slice(page * 12, page * 12 + 12)
-          .map(
-            (r) =>
-              '<article class="card panel"><button class="preview" data-preview="' +
-              r.id +
-              '">' +
-              picture(r) +
-              '</button><div class="cardbody"><h3 class="truncate" title="' +
-              esc(r.name) +
-              '">' +
-              esc(basename(r.name)) +
-              '</h3>' +
-              detail(r) +
-              '</div></article>',
-          )
-          .join('') +
-        '</div>'
-      : '<p class="empty">No photos in this category.</p>') +
-    (pages > 1
-      ? '<div class="row pager">' +
-        button('prev', 'Previous') +
-        (page + 1) +
-        ' / ' +
-        pages +
-        button('next', 'Next') +
-        '</div>'
-      : '')
-  $('#filter').onchange = (e) => {
-    filter = e.target.value
-    page = 0
-    if (filter === 'groups') {
-      results()
-      showPane()
-    } else renderReview()
-  }
-  if (pages > 1) {
-    $('#prev').disabled = !page
-    $('#next').disabled = page === pages - 1
-    $('#prev').onclick = () => {
-      page--
-      renderReview()
-      showPane()
-    }
-    $('#next').onclick = () => {
-      page++
-      renderReview()
-      showPane()
-    }
-  }
-  bindPreviews()
-}
-function bindPreviews() {
-  $$('[data-preview]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        const r = report.rows[+b.dataset.preview]
-        popup(
-          r.name,
-          '<div class="preview" style="height:52vh">' +
-            picture(r) +
-            '</div><p class="wrap">' +
-            r.files.map(esc).join(' · ') +
-            '</p>' +
-            measurements(r) +
-            detail(r),
-          '',
-          true,
-        )
-        thumbs(true)
-        bindSelect('dialog select')
-      }),
-  )
-  bindSelect('.card select')
-  thumbs()
-}
 function complete(n, total, id) {
+  review.dispose()
+  review = null
   report = null
   main.innerHTML =
     '<div class="busy"><div class="hero"><h1>Folder organized</h1><p>' +
@@ -965,7 +612,7 @@ $('#history').onclick = () => showHistory()
 $('#help').onclick = () =>
   popup(
     'How Prelight works',
-    '<div class="help"><h3>1. Choose a folder</h3><p>Sony ARW and JPEG files with matching names count as one photo. Sidecars travel with them. Everything runs locally.</p><h3>2. Analyze and review</h3><p>Prelight estimates focus from detailed regions and compares similar frames. Low light, blur and noise are estimates. RAW-only analysis relies on embedded previews. Open Review photos to check decisions and override them.</p><h3>3. Apply organization</h3><p>Selected categories move inside your folder. Uncertain shots stay by default. Import the remaining photos in Lightroom, excluding the sorting folders. Moves never free disk space.</p><h3>Undo and recovery</h3><p>Keep files and folders unchanged until you’re happy with the result. Use History to undo. If interrupted, reconnect the same drive and choose Recover. Keep an independent backup of your photos.</p></div>',
+    '<div class="help"><h3>1. Choose a folder</h3><p>Sony ARW and JPEG files with matching names count as one photo. Sidecars travel with them. Everything runs locally.</p><h3>2. Analyze and review</h3><p>Prelight estimates focus from detailed regions and compares similar frames. Low light, blur and noise are estimates. RAW-only analysis relies on embedded previews. Open Review photos to zoom and compare. Keep leaves a photo in place. Reject uses the Manual category. A group pick is also kept. Check faces and expressions yourself.</p><h3>3. Apply organization</h3><p>Selected categories move inside your folder. Uncertain shots stay by default. Import the remaining photos in Lightroom, excluding the sorting folders. Moves never free disk space.</p><h3>Undo and recovery</h3><p>Keep files and folders unchanged until you’re happy with the result. Use History to undo. If interrupted, reconnect the same drive and choose Recover. Keep an independent backup of your photos.</p></div>',
   )
 home()
 if (window.__TAURI__) {

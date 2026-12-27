@@ -483,8 +483,25 @@ fn handheld_burst_tolerates_movement_but_rejects_another_scene() {
     assert_eq!(r[0].group, Some(1));
     assert_eq!(r[0].group, r[1].group);
     assert!(r[0].best && !r[1].best);
+    assert_eq!(r[0].rank, Some(1));
+    assert_eq!(r[1].rank, Some(2));
+    assert!(r[1].comparison.as_ref().unwrap().contains("detail"));
     assert_eq!(r[2].group, None);
     assert_eq!(r[3].group, None);
+}
+
+#[test]
+fn explanations_compare_each_take_with_the_original_winner() {
+    let best = features(pattern());
+    let mut noisy = best.clone();
+    noisy.noise += 2.;
+    let mut clipped = best.clone();
+    clipped.whites += 0.02;
+    let r = decisions(vec![best, noisy, clipped], options());
+    assert_eq!(r[0].comparison, r[2].comparison);
+    assert_eq!(r[2].rank, Some(2));
+    assert!(r[2].comparison.as_ref().unwrap().contains("clipping"));
+    assert!(r[1].comparison.as_ref().unwrap().contains("noise"));
 }
 
 #[test]
