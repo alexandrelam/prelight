@@ -1,0 +1,18 @@
+{
+  "productName": "Prelight",
+  "version": "0.2.0",
+  "identifier": "photo.prelight.desktop",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "Prelight",
+      "width": 1140, "height": 820, "minWidth": 780, "minHeight": 620, "center": true, "theme": "Dark", "backgroundColor": "#111214"
+    }],
+    "security": {
+      "capabilities": [{"identifier":"main","windows":["main"],"permissions":["core:event:default"]}],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": { "active": true, "icon": ["icons/icon.ico"] }
+}

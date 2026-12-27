@@ -1,0 +1,33 @@
+[package]
+name = "prelight"
+version = "0.2.0"
+edition = "2024"
+description = "Local photo pre-sorting for Lightroom"
+license = "GPL-3.0-only"
+repository = "https://github.com/alexandrelam/prelight"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+serde = { version = "1", features = ["derive","rc"] }
+serde_json = "1"
+rfd = { version = "0.15", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+jpeg-decoder = {version = "0.3", default-features = false}
+kamadak-exif = "0.6"
+rayon = "1"
+blake3 = "1"
+base64 = "0.22"
+fs2 = "0.4"
+windows-sys = {version="0.61", features=["Win32_Storage_FileSystem"]}
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

@@ -1,0 +1,1 @@
+Organize the application into cohesive modules around well-defined bounded contexts. Respect the seams between contexts and favor deep modules with small, simple public APIs that encapsulate substantial functionality and implementation complexity. Keep dependencies explicit, minimize coupling, and avoid unnecessary abstractions.
