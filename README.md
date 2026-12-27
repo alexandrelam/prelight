@@ -26,7 +26,9 @@ After analysis, choose **Review photos** for the whole shoot or **View groups** 
 
 - In the **All photos** grid, turn on **Stack groups** to see each group's pick alongside ungrouped photos. Click the group count to inspect all takes, then **All stacks** to return. Changing the pick updates the cover in place. Groups without a keeper show their original cover labeled **No pick**.
 - Click a photo to enlarge it. Click again to zoom into a specific spot, scroll for finer control and drag to pan. The mouse Back button returns directly from Single to the same grid, even while zoomed. Detail previews use up to 2,560 pixels on the long edge. RAW-only photos use the embedded JPEG.
-- Choose **Compare** in a group to put the pick on the left. Browse alternatives on the right with the arrow keys or filmstrip. Zoom and pan are linked. To compare any two photos, hover over a grid photo and click its pin, then choose the other photo in the filmstrip. Click **Pinned** to swap sides.
+- Open any grouped photo to see just that group's takes in the filmstrip, even from a stack or a filtered grid. **Grid** returns to the previous view.
+- **Compare** shows up to four takes side by side, with a second row for larger groups. For bursts longer than eight, use the filmstrip or arrow keys to reach the next set. Zoom and pan are linked. The outlined photo receives keyboard shortcuts.
+- To compare two photos manually, hover over a grid photo and click its pin, then choose the other photo in the filmstrip. Click **Pinned** to swap sides.
 - **Keep** leaves a photo in place. **Reject** assigns it to Manual rejects, which move to `_Rejected\Manual` by default. Change this in **Customize** before analysis. The **Stay** and **Move** labels reflect your settings. Use the information button for measurements, paired files and the full category list.
 - **Pick** marks one favorite per group for Lightroom and keeps it. The previous favorite stays kept until you change its category. If you reject the pick, Prelight selects the highest-ranked remaining keeper. You can reject a whole group. **Find missing picks** takes you to groups that need a keeper before Lightroom export.
 - **Undo** reverses the last review change. **Reset group** restores the original pick and categories for a group. **Summary** returns to the updated move plan. Review edits last for the current analysis. Starting another analysis or closing the app clears them. Only **Apply organization** moves files.
@@ -35,7 +37,7 @@ After analysis, choose **Review photos** for the whole shoot or **View groups** 
 | --- | --- |
 | F or F11 | Toggle full screen |
 | G, Enter, C | Grid, single photo, compare |
-| Left / right | Browse photos or change the unpinned side |
+| Left / right | Browse photos, select a comparison pane or change the unpinned side |
 | [ / ] | Previous / next group |
 | K, X, P | Keep, reject, pick the active photo |
 | I | Details and category |

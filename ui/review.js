@@ -68,9 +68,11 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     ...labels,
   }
   const changed = (r) => r.best !== r.autoPick || r.category !== r.original
-  let filter, mode, list, selected, pinned
+  let filter, mode, list, selected, pinned, gridOrigin
   let groupIndex = 0, scroll = 0, full = false, size = 310
   const byGroup = () => filter === 'groups'
+  const comparingGroup = () => mode === 'compare' && byGroup() && !pinned
+  const canCompare = () => !!selected?.group || list.length > 1
   const groupOf = (r) => groups[r.group - 1]
   let stacked = false, stackScroll = 0
   const showingStacks = () => filter === 'all' && stacked
@@ -109,6 +111,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function browse(nextFilter, nextGroup = groupIndex, nextMode = 'grid', focus) {
+    if (nextMode === 'grid') gridOrigin = null
     if (showingStacks()) stackScroll = find('.sheet')?.scrollTop ?? scroll
     filter = nextFilter
     groupIndex = nextGroup
@@ -118,15 +121,8 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     if (showingStacks() && focus?.group) focus = cover(groupOf(focus))
     selected = focus || (byGroup() && list.find((r) => r.best)) || list[0]
     pinned = null
-    if (mode === 'compare') pair()
     loupe.reset()
     render(true)
-  }
-
-  function pair() {
-    const pick = selected.group && groupOf(selected).find((r) => r.best)
-    pinned = list.includes(pick) ? pick : selected
-    if (selected === pinned) selected = alternative(pinned)
   }
 
   function alternative(r) {
@@ -136,16 +132,31 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function view(nextMode, row = selected) {
-    if (!row || (nextMode === 'compare' && list.length < 2)) return
+    if (!row || (nextMode === 'compare' && !row.group && list.length < 2)) return
     if (mode === 'grid') scroll = find('.sheet').scrollTop
     selected = row
-    if (nextMode === 'grid') {
-      const index = list.indexOf(row)
-      list = filtered()
-      if (!list.includes(row)) selected = list[Math.min(index, list.length - 1)]
-    }
     pinned = null
-    if (nextMode === 'compare') pair()
+    if (nextMode === 'grid') {
+      const index = gridOrigin?.index ?? list.indexOf(row)
+      if (gridOrigin) {
+        filter = gridOrigin.filter
+        gridOrigin = null
+      }
+      list = filtered()
+      if (showingStacks() && row.group) selected = cover(groupOf(row))
+      if (!list.includes(selected)) selected = list[Math.min(index, list.length - 1)]
+    } else if (row.group && !byGroup()) {
+      // The detail views share a group-local list, independent of which
+      // takes the originating grid currently shows.
+      gridOrigin = { filter, index: list.indexOf(row) }
+      if (showingStacks()) stackScroll = scroll
+      filter = 'groups'
+      groupIndex = row.group - 1
+      list = groupOf(row)
+    } else if (nextMode === 'compare' && !row.group) {
+      pinned = row
+      selected = alternative(row)
+    }
     mode = nextMode
     loupe.reset()
     render(true)
@@ -158,6 +169,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   function advance(delta) {
     const next = neighbor(delta)
     if (!next) return
+    if (comparingGroup()) return selectTake(next)
     selected = next
     if (mode === 'grid' && find('[data-card="' + next.id + '"]')) {
       root.focus({ preventScroll: true })
@@ -234,7 +246,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function pane(r) {
-    return `<article class="detail-photo" data-card="${r.id}">
+    return `<article class="detail-photo ${r === selected ? 'active' : ''}" data-card="${r.id}">
       <div class="frame">
         <div class="lens" title="Click or scroll to zoom · Drag to pan">${image(r, true)}</div>
         <div class="badges">${r === pinned ? btn('swap', 'pin', 'Pinned', 'Swap comparison sides') : ''}${badge(r)}
@@ -252,10 +264,39 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
 
   function filmstrip() {
     const start = Math.max(0, Math.min(list.indexOf(selected) - 8, list.length - 17))
-    return `<div class="strip">${list.slice(start, start + 17).map((r) =>
+    const frames = byGroup() ? list : list.slice(start, start + 17)
+    return `<div class="strip">${frames.map((r) =>
       `<button data-card="${r.id}" data-do="jump" title="${esc(r.name)}" class="${r === selected ? 'active' : r === pinned ? 'pinned' : ''}">
         ${image(r)}${r.best ? icon('star', 13) : moving(r) ? icon('close', 13) : ''}
       </button>`).join('')}</div>`
+  }
+
+  function stage() {
+    if (!comparingGroup()) {
+      return `<div class="stage ${pinned ? 'paired' : ''}">${pinned ? pane(pinned) : ''}${pane(selected)}</div>`
+    }
+    // Bound the number of simultaneous high-resolution decodes for long bursts.
+    const start = Math.floor(list.indexOf(selected) / 8) * 8
+    const takes = list.slice(start, start + 8)
+    const columns = takes.length <= 4 ? takes.length : Math.ceil(takes.length / 2)
+    return `<div class="stage group-stage ${takes.length > 4 ? 'two-rows' : ''}"
+      style="--columns:${columns}">${takes.map(pane).join('')}</div>`
+  }
+
+  // Keep the images and pointer capture intact when changing the active take.
+  function selectTake(row) {
+    if (row === selected) return
+    selected = row
+    const pane = find('.stage [data-card="' + row.id + '"]')
+    if (!pane) return render()
+    find('.stage .active').classList.remove('active')
+    pane.classList.add('active')
+    find('.strip .active').classList.remove('active')
+    const thumb = find('.strip [data-card="' + row.id + '"]')
+    thumb.classList.add('active')
+    thumb.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    find('.why').outerHTML = explanation()
+    updatePosition()
   }
 
   function toolbar() {
@@ -282,11 +323,11 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       <div class="segment">
         ${['grid', 'single', 'compare'].map((m, i) =>
           btn(m, m, ['Grid', 'Single', 'Compare'][i], ['Grid (G)', 'Single (Enter)', 'Compare (C)'][i],
-            `aria-pressed="${mode === m}" ${disabled(list.length < (m === 'compare' ? 2 : 1))}`)).join('')}
+            `aria-pressed="${mode === m}" ${disabled(m === 'compare' ? !canCompare() : !list.length)}`)).join('')}
       </div>
       ${mode === 'grid'
         ? `<label class="density">Size <input aria-label="Thumbnail size" type="range" min="245" max="540" step="5" value="${size}"></label>`
-        : `<div class="zoom-controls">${pinned ? '<span>Linked zoom</span>' : ''}
+        : `<div class="zoom-controls">${mode === 'compare' ? '<span>Linked zoom</span>' : ''}
           ${btn('out','minus','','Zoom out (−)') + btn('fit','','Fit','Fit photo (0)') + btn('in','plus','','Zoom in (+)')}</div>`}
       <div class="steps">
         ${btn('prev','back','','Previous photo (←)')}<span id="position"></span>${btn('next','arrow','','Next photo (→)')}
@@ -319,8 +360,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     const action = focus?.dataset.do
     const parent = focus?.closest('[data-card]')?.dataset.card
     const grid = mode === 'grid'
-    const content = grid ? sheet() :
-      `<div class="stage ${pinned ? 'paired' : ''}">${pinned ? pane(pinned) : ''}${pane(selected)}</div>${filmstrip()}`
+    const content = grid ? sheet() : stage() + filmstrip()
     root.innerHTML = toolbar() + explanation() + content + `<div class="review-foot">
       <span><b>${fmt(rows.filter((r) => r.category === 'Keep').length)}</b> kept
         <span class="muted"> · </span><b>${fmt(rows.filter(moving).length)}</b> to move</span>
@@ -348,6 +388,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
 
   function edit(r, value) {
     const grid = mode === 'grid'
+    if (comparingGroup() && r) selected = r
     if (grid) {
       scroll = find('.sheet')?.scrollTop || 0
       if (r) selected = r
@@ -451,7 +492,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       case 'group': return browse('groups', r.group - 1, mode === 'grid' ? 'grid' : 'compare', r)
       case 'grid':
       case 'single':
-      case 'compare': if (mode !== action) view(action); break
+      case 'compare': if (mode !== action || (pinned && r.group)) view(action); break
       case 'enlarge': view('single', r); break
       case 'pin':
         selected = alternative(r)
@@ -462,6 +503,8 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
         break
       case 'swap':
       case 'jump':
+        if (comparingGroup()) return selectTake(r)
+        if (mode === 'single' && !byGroup() && r.group) return view('single', r)
         if (r === pinned) pinned = selected
         selected = r
         render()
@@ -487,6 +530,11 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     }
   }
 
+  root.onpointerdown = (event) => {
+    if (event.button !== 0 || !comparingGroup()) return
+    const panel = event.target.closest('.detail-photo')
+    if (panel) selectTake(rows[panel.dataset.card])
+  }
   root.onclick = (event) => {
     const button = event.target.closest('button[data-do]')
     if (!button) return
@@ -548,7 +596,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       previews.stop()
       loupe.stop()
       root.onclick = root.onchange = root.oninput = root.oncancel = root.onkeydown = null
-      root.onmousedown = root.onmouseup = root.onauxclick = null
+      root.onpointerdown = root.onmousedown = root.onmouseup = root.onauxclick = null
     },
   }
 }

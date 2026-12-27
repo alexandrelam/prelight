@@ -298,7 +298,7 @@ fn native_round_trip() {
     fs::create_dir(&store).unwrap();
     fs::create_dir(&folder).unwrap();
     let photo = jpeg(&pattern());
-    for name in ["A", "B"] {
+    for name in ["A", "B", "C", "D"] {
         fs::write(folder.join(format!("{name}.jpg")), &photo).unwrap();
         fs::write(folder.join(format!("{name}.ARW")), arw(&photo)).unwrap();
         fs::write(folder.join(format!("{name}.xmp")), "edits").unwrap();
