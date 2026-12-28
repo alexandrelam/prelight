@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 pub struct Features {
+    #[serde(default)]
+    pub subject: Option<crate::subjects::Findings>,
     pub capture: Capture,
     pub focus: f32,
     pub background: f32,
@@ -143,6 +145,7 @@ pub fn extract(frame: Frame) -> Features {
         }
     }
     Features {
+        subject: None,
         capture: frame.meta,
         focus,
         background,

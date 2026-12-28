@@ -1,59 +1,7 @@
 'use strict'
 
-// A pick always belongs to the kept set. Editing a pick never rejects any other
-// take, and removing one never silently promotes a rejected file to Keep.
-function createDecisions(report) {
-  const groups = []
-  const history = []
-  report.rows.forEach((row, id) => {
-    row.id = id
-    row.original = row.category
-    row.autoPick = row.best
-    if (row.group) (groups[row.group - 1] ??= []).push(row)
-  })
-  for (const group of groups) group.sort((a, b) => a.rank - b.rank)
-  report.groups = groups
-
-  function set(row, value) {
-    if (row.locked) return
-    const group = row.group ? groups[row.group - 1] : [row]
-    const before = group.map((r) => ({ r, best: r.best, category: r.category }))
-    if (value === 'reset') {
-      for (const r of group) {
-        r.best = r.autoPick
-        r.category = r.original
-      }
-    } else if (value === 'pick' && row.group) {
-      for (const r of group) r.best = r === row
-      row.category = 'Keep'
-    } else {
-      row.category = value
-      if (row.category !== 'Keep') row.best = false
-      if (row.group && !group.some((r) => r.best)) {
-        const next = group.find((r) => r.category === 'Keep')
-        if (next) next.best = true
-      }
-    }
-    const changes = before.filter(({ r, best, category }) => r.best !== best || r.category !== category)
-    if (changes.length) history.push(changes)
-  }
-
-  return {
-    set,
-    get canUndo() { return history.length > 0 },
-    undo() {
-      const changes = history.pop() || []
-      for (const { r, best, category } of changes) {
-        r.best = best
-        r.category = category
-      }
-      return changes[0]?.r
-    },
-  }
-}
-
-function createReview(report, { call, labels, moving, results, icon, esc, basename, bytes, fmt }) {
-  const decisions = createDecisions(report)
+function createReview(report, { call, labels, moving, results, icon, esc, basename, bytes, fmt, toast }) {
+  const decisions = createDecisions(report, toast)
   const { rows, groups } = report
   const root = document.querySelector('#reviewer')
   const find = (s) => root.querySelector(s)
@@ -61,8 +9,10 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   const loupe = createLoupe(root)
   const pageSize = 60
   const filters = {
+    pending: 'Needs review',
     all: 'All photos',
     ...(groups.length ? { groups: 'Similar groups', picks: 'Group picks' } : {}),
+    ...(report.options.ai ? { faces: 'Faces', blinks: 'Possible blinks', smiles: 'Smiles', softEyes: 'Soft eyes' } : {}),
     flagged: 'All flagged',
     changes: 'My changes',
     ...labels,
@@ -70,7 +20,20 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   const changed = (r) => r.best !== r.autoPick || r.category !== r.original
   let filter, mode, list, selected, pinned, gridOrigin
   let groupIndex = 0, scroll = 0, full = false, size = 310
-  const byGroup = () => filter === 'groups'
+  let question
+  const byGroup = () => filter === 'groups' || !!question?.group
+  function nextQuestion(focus) {
+    const pending = rows.filter(pendingReview)
+    question = pending.includes(focus) ? focus : pending[0]
+    filter = 'pending'
+    gridOrigin = pinned = null
+    scroll = 0
+    selected = question
+    list = question?.group ? groupOf(question) : question ? [question] : []
+    mode = !question ? 'grid' : question.group ? 'compare' : 'single'
+    loupe.reset()
+    render(true)
+  }
   const comparingGroup = () => mode === 'compare' && byGroup() && !pinned
   const canCompare = () => !!selected?.group || list.length > 1
   const groupOf = (r) => groups[r.group - 1]
@@ -101,17 +64,30 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
   function filtered() {
     switch (filter) {
+      case 'pending': return rows.filter(pendingReview)
       case 'groups': return groups[groupIndex]
       case 'all': return stacked ? stackedRows() : rows
       case 'changes': return rows.filter(changed)
       case 'picks': return rows.filter((r) => r.best)
+      case 'faces': return rows.filter(r => r.measurements?.subject?.faces)
+      case 'blinks': return rows.filter(r => {
+        const s = r.measurements?.subject
+        return s && (s.blinks || s.partial)
+      })
+      case 'smiles': return rows.filter(r => r.measurements?.subject?.smile)
+      case 'softEyes': return rows.filter(r => {
+        const score = r.measurements?.subject?.eye_focus
+        return score != null && score < 0.435
+      })
       case 'flagged': return rows.filter((r) => r.category !== 'Keep')
       default: return rows.filter((r) => r.category === filter)
     }
   }
 
   function browse(nextFilter, nextGroup = groupIndex, nextMode = 'grid', focus) {
-    if (nextMode === 'grid') gridOrigin = null
+    if (nextFilter === 'pending') return nextQuestion(focus)
+    question = null
+    gridOrigin = null
     if (showingStacks()) stackScroll = find('.sheet')?.scrollTop ?? scroll
     filter = nextFilter
     groupIndex = nextGroup
@@ -132,6 +108,8 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function view(nextMode, row = selected) {
+    if (filter === 'pending' && nextMode !== 'grid' && mode === 'grid') return nextQuestion(row)
+    if (nextMode === 'grid') question = null
     if (!row || (nextMode === 'compare' && !row.group && list.length < 2)) return
     if (mode === 'grid') scroll = find('.sheet').scrollTop
     selected = row
@@ -205,10 +183,25 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     </div>`
   }
 
+  function subjectNote(r) {
+    const s = r.measurements?.subject
+    if (!s?.subject) return ''
+    const parts = []
+    if (s.blinks) parts.push('Possible closed eyes × ' + s.blinks)
+    if (s.partial) parts.push('Blink or squint × ' + s.partial)
+    if (s.faces) {
+      parts.push(s.faces === 1 ? '1 face' : s.faces + ' faces')
+      parts.push(s.eye_focus == null ? 'Eye detail unavailable' : s.eye_focus < 0.435 ? 'Soft eyes' : 'Eye detail ' + Math.round(100 * s.eye_focus) + '/100')
+      parts.push(s.expression)
+    } else parts.push(s.subject)
+    if (s.subject_focus != null) parts.push('Subject detail ' + Math.round(100 * s.subject_focus) + '/100')
+    return parts.join(' · ')
+  }
+
   function caption(r) {
     const status = r.locked ? 'Locked' : moving(r) ? 'Move' : 'Stay'
     return `<div class="caption">
-      <strong class="truncate" title="${esc(r.name)}">${titleOf(r)}</strong>
+      <strong class="truncate" title="${esc(r.name)}">${titleOf(r)}${starsFor(r) ? ' · ' + starsFor(r) + '★' : ''}</strong>
       <span class="outcome ${moving(r) ? 'move' : ''}">${status}</span>
       ${btn('info', 'info', '', 'Photo details and category (I)')}
     </div>`
@@ -232,6 +225,14 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function explanation() {
+    if (question) {
+      const why = [question.concern && !question.checked ? question.concern : '',
+        question.close_pick && !question.confirmed ? 'Close pick. Choose a favorite or accept the suggested pick.' : ''].filter(Boolean).join(' ')
+      return `<div class="why"><b>${rows.filter(pendingReview).length} left</b>
+        <span class="why-text"><span>${titleOf(question)} · ${esc(why)}</span></span>
+        ${btn('accept', 'check', 'Accept', 'Accept this recommendation (A)')}
+        ${btn('skip', 'arrow', 'Skip', 'Leave for later (S)')}</div>`
+    }
     if (!byGroup()) return ''
     const [auto, second] = list, best = list.find((r) => r.best)
     const other = mode === 'grid' ? second : selected === auto ? pinned || second : selected
@@ -256,7 +257,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       </div>
       <div class="detail-caption">
         <div>${caption(r)}
-          <p class="truncate" title="${esc(r.reason)}">${labels[r.category]} · Auto — ${esc(r.reason)}</p>
+          <p class="truncate" title="${esc(subjectNote(r) || r.reason)}">${labels[r.category]} · ${esc(subjectNote(r) || r.reason)}</p>
         </div>
         ${controls(r)}
       </div>
@@ -301,7 +302,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function toolbar() {
-    const groupNav = byGroup() ? `<div class="group-nav">
+    const groupNav = filter === 'groups' ? `<div class="group-nav">
       ${btn('beforeGroup', 'back', '', 'Previous group ([)', disabled(!groupIndex))}
       <span id="chooseSlot"></span>
       ${btn('afterGroup', 'arrow', '', 'Next group (])', disabled(groupIndex === groups.length - 1))}
@@ -343,7 +344,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
   }
 
   function sheet() {
-    if (!selected) return `<div class="empty">No photos in this view. ${btn('all', 'grid', 'Show all photos', 'Show all photos')}</div>`
+    if (!selected) return `<div class="empty">${filter === 'pending' ? 'Review complete.' : 'No photos in this view.'} ${btn('all', 'grid', 'Show all photos', 'Show all photos')}</div>`
     const start = Math.floor(list.indexOf(selected) / pageSize) * pageSize
     const page = list.slice(start, start + pageSize)
     return `<div class="sheet">
@@ -365,11 +366,11 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     root.innerHTML = toolbar() + explanation() + content + `<div class="review-foot">
       <span><b>${fmt(rows.filter((r) => r.category === 'Keep').length)}</b> kept
         <span class="muted"> · </span><b>${fmt(rows.filter(moving).length)}</b> to move</span>
-      <span class="keys"><kbd>←</kbd><kbd>→</kbd> Browse <kbd>K</kbd> Keep <kbd>X</kbd> Reject
+      <span class="keys">${question ? '<kbd>A</kbd> Accept <kbd>S</kbd> Skip ' : ''}<kbd>←</kbd><kbd>→</kbd> Browse <kbd>K</kbd> Keep <kbd>X</kbd> Reject
         ${groups.length ? '<kbd>P</kbd> Pick' : ''} <kbd>I</kbd> Details</span>
       <span>${grid ? 'Click a photo to enlarge' : 'Scroll to zoom · Drag to pan'}</span>
     </div>`
-    if (byGroup()) {
+    if (filter === 'groups') {
       if (!chooser.length) {
         chooser.innerHTML = groups.map((set, i) => option(i, groupLabel(set, i), groupIndex)).join('')
       }
@@ -399,6 +400,8 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     if (r?.group && chooser.length) {
       chooser.options[r.group - 1].text = groupLabel(groupOf(r), r.group - 1)
     }
+    if (filter === 'pending' && (value === 'undo' || (question && !pendingReview(question))))
+      return nextQuestion(value === 'undo' ? r : rows.find(v => v.id > question.id && pendingReview(v)))
     // Keep an open comparison stable while marking photos. Reapply the
     // filter on return to the grid, or immediately when editing in the grid.
     if (grid) {
@@ -430,6 +433,8 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
         <h3>Prelight · ${labels[r.original]}${r.group ? ' · Rank ' + r.rank + ' in group ' + r.group : ''}</h3>
         <p>${esc(r.reason)}</p>
         ${r.group ? `<p>${r.autoPick ? 'Compared with the runner-up' : 'Why Prelight preferred the first take'} — ${esc(r.comparison)}</p>` : ''}
+        ${m?.subject ? `<h3>Local AI</h3><p>${esc(subjectNote(r) || 'No confident subject detection.')}</p>
+          <p>Detail scores estimate sharpness in the preview. Eyes and expression refer to the largest face. Blink checks include other visible faces.</p>` : ''}
         <p>${notes.join(' · ')}</p>
         <div class="field"><label for="category">Category</label>
         <select id="category" data-row="${r.id}" ${disabled(r.locked)}>
@@ -470,6 +475,8 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
 
   function run(action, r = selected) {
     switch (action) {
+      case 'accept': if (question) edit(question, 'accept'); return
+      case 'skip': if (question) nextQuestion(rows.find(v => v.id > question.id && pendingReview(v))); return
       case 'done': return done()
       case 'fullscreen': return fullscreen(!full)
       case 'undo': return edit(null, 'undo')
@@ -484,7 +491,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
       case 'beforeGroup':
       case 'afterGroup': {
         const i = groupIndex + (action === 'beforeGroup' ? -1 : 1)
-        if (byGroup() && groups[i]) browse('groups', i, mode)
+        if (filter === 'groups' && groups[i]) browse('groups', i, mode)
         return
       }
     }
@@ -575,7 +582,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     const key = e.key.toLowerCase()
     const action = e.ctrlKey ? (key === 'z' && 'undo') : ({
       arrowleft: 'prev', arrowright: 'next', enter: 'single',
-      k: 'keep', x: 'reject', p: 'pick', i: 'info',
+      a: 'accept', s: 'skip', k: 'keep', x: 'reject', p: 'pick', i: 'info',
       c: 'compare', g: 'grid', f: 'fullscreen', f11: 'fullscreen',
       '[': 'beforeGroup', ']': 'afterGroup', '+': 'in', '=': 'in', '-': 'out', '0': 'fit',
     })[key]

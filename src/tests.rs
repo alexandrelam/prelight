@@ -1,6 +1,8 @@
 use super::*;
 pub fn options() -> Options {
     Options {
+        ai: false,
+        prefer_smiles: false,
         mode: 0,
         grouping: 1,
         blur: 50,
@@ -218,6 +220,7 @@ fn sharp_subject_beats_global_blur_and_similar_frames_keep_ties() {
         decisions(vec![blurred.clone()], options())[0].category,
         "Blur"
     );
+    assert_eq!(sorted.iter().filter(|r| r.close_pick).count(), 1);
     assert_eq!(sorted[0].category, "Keep");
     assert_eq!(sorted[2].category, "Keep");
     assert_eq!(sorted[1].category, "Redundant");
@@ -667,6 +670,14 @@ fn lightroom_export_preserves_pairs_picks_and_existing_files() {
     assert!(lightroom::manifest(&report, &[]).is_err());
     assert!(lightroom::manifest(&report, &[0, 1]).is_err());
     assert!(lightroom::manifest(&report, &[99]).is_err());
+    assert!(report.rows.iter().all(|r| !r.decision.close_pick));
+    let export = lightroom::Selection {
+        stars: true,
+        ratings: vec![None, Some(5)],
+    };
+    let v2 = export.manifest(&report, &[1]).unwrap();
+    assert!(v2.starts_with("Prelight\t2\tstars\t"));
+    assert!(v2.contains("\n5\t1\tpick\t") && v2.contains("\n?\t1\ttake\t"));
     let saved = lightroom::manifest(&report, &[1]).unwrap();
     let rows: Vec<_> = saved.lines().collect();
     assert_eq!(rows.len(), 3);
@@ -683,4 +694,39 @@ fn lightroom_export_preserves_pairs_picks_and_existing_files() {
     assert!(lightroom::save(&file.with_extension("xmp"), "replace").is_err());
     assert_eq!(fs::read_to_string(file).unwrap(), saved);
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 4);
+}
+
+#[test]
+fn subject_ranking_protects_alternates_and_only_queues_unresolved_blinks() {
+    let mut blink = features(pattern());
+    blink.subject = Some(subjects::Findings {
+        faces: 1,
+        blinks: 1,
+        ..Default::default()
+    });
+    let mut open = blink.clone();
+    open.subject.as_mut().unwrap().blinks = 0;
+    let sorted = decisions(vec![blink.clone(), open], options());
+    assert!(
+        sorted[1].best
+            && sorted[1]
+                .comparison
+                .as_ref()
+                .unwrap()
+                .contains("closed eyes")
+    );
+    assert!(
+        sorted
+            .iter()
+            .all(|d| d.category == "Keep" && d.concern.is_none())
+    );
+    let missing = features(pattern());
+    let mismatch = decisions(vec![blink.clone(), missing], options());
+    assert!(
+        mismatch
+            .iter()
+            .any(|d| d.best && d.subject_question && d.concern.is_some())
+    );
+    let single = decisions(vec![blink], options());
+    assert!(single[0].concern.is_some() && single[0].category == "Keep");
 }

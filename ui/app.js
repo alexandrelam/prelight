@@ -82,6 +82,8 @@ const labels = {
   Manual: 'Manual rejects',
 }
 const defaults = {
+  ai: true,
+  prefer_smiles: false,
   mode: 0,
   grouping: 1,
   blur: 50,
@@ -147,6 +149,7 @@ function choices(key, names, first = 0) {
   ).join('') + '</div>'
 }
 function home() {
+  const resume = lastReview()
   report = null
   review?.dispose()
   review = null
@@ -161,7 +164,9 @@ function home() {
     button('choose', folder ? 'Change folder' : 'Select folder', 'primary', 'folder') +
     '<span class="draghint">' +
     (folder ? 'or drop another folder' : 'or drag and drop a folder here') +
-    '</span></div></div>' +
+    '</span></div>' +
+    (resume ? button('resumeReview', 'Resume review · ' + esc(basename(resume.folder)), 'link', 'history') : '') +
+    '</div>' +
     '<div class="heading"><h2>Analysis settings</h2>' +
     button('advanced', 'Advanced', 'plain', 'sliders') +
     '</div><div class="panel">' +
@@ -178,6 +183,12 @@ function home() {
         ? 'Wider groups allow more changes in framing and pose.'
         : 'Enable Similar shots in Advanced to group takes.',
       choices('grouping', ['Tight', 'Broader', 'Widest']),
+    ) +
+    setting(
+      'single',
+      'Local AI',
+      'Check subjects, eye focus, blinks and expressions on this PC.',
+      toggle('ai', opt.ai, 'Local AI'),
     ) +
     setting(
       'tree',
@@ -207,7 +218,12 @@ function home() {
       toast(e)
     }
   }
-  $('#start').onclick = analyze
+  $('#start').onclick = () => analyze()
+  if (resume) $('#resumeReview').onclick = () => {
+    folder = clean(resume.folder)
+    opt = { ...defaults, ai: false, ...resume.options }
+    analyze(true)
+  }
   $$('[data-setting]').forEach((b) => {
     const key = b.dataset.setting
     b.disabled = key === 'grouping' && !opt.enabled.includes('Redundant')
@@ -217,6 +233,10 @@ function home() {
       for (const x of b.parentElement.children) x.ariaPressed = String(x === b)
     }
   })
+  $('#ai').onchange = (e) => {
+    opt.ai = e.target.checked
+    save()
+  }
   $('#recursive').onchange = (e) => {
     opt.recursive = e.target.checked
     save()
@@ -267,7 +287,10 @@ function settings(org, reset = false) {
         toggle('separate', v.separate, 'Separate rejections by reason'),
       ) +
       '<p>Folders are created inside the source. Subfolder paths are preserved. Use new names for custom destinations.</p><div class="label">Move these categories</div>'
-    : '<div class="label">Sensitivity</div>' +
+    : '<div class="label">Local AI</div>' +
+      field('Favor smiles in close picks', toggle('smiles', v.prefer_smiles, 'Favor smiles in close picks')) +
+      '<p>With Local AI on, eye detail and possible blinks influence picks. Expressions never trigger a rejection.</p>' +
+      '<div class="label">Sensitivity</div>' +
       slider('blur', 'Blur & focus') +
       slider('exposure', 'Exposure') +
       slider('similarity', 'Similarity') +
@@ -315,6 +338,7 @@ function settings(org, reset = false) {
       }
       draft.separate = $('#separate').checked
     } else {
+      draft.prefer_smiles = $('#smiles').checked
       if (!$('#minimum').reportValidity() || !$('#minimum').value) return
       for (const key of ['minimum', 'blur', 'exposure', 'similarity']) draft[key] = +$('#' + key).value
     }
@@ -388,15 +412,17 @@ async function operation(title, cmd, args, ok, fail) {
     $('#history').disabled = false
   }
 }
-function analyze() {
+function analyze(resuming = false) {
   operation(
     'Analyzing photos',
     'analyze',
     { folder, options: opt },
     (r) => {
       report = r
-      review = createReview(r, { call, labels, moving, results, icon, esc, basename, bytes, fmt })
+      review = createReview(r, { call, labels, moving, results, icon, esc, basename, bytes, fmt, toast })
       results()
+      if (resuming && !r.resumed) toast('The scan changed. Prelight started a fresh review.')
+      else if (resuming && r.rows.some(pendingReview)) review.open('pending')
     },
     home,
   )
@@ -405,6 +431,7 @@ function analyze() {
 const moving = (r) => !r.locked && report.options.moves.includes(r.category)
 function results() {
   const { rows, errors, cached } = report
+  const pending = rows.filter(pendingReview).length
   const proposed = rows.filter(moving)
   const amount = proposed.reduce((a, r) => a + r.bytes, 0)
   const counts = Object.fromEntries(
@@ -423,7 +450,8 @@ function results() {
     esc(clean(folder)) +
     ' · ' +
     fmt(cached) +
-    ' reused from cache</p></div>' +
+    ' reused from cache' +
+    (report.options.ai ? ' · Local AI · ' + fmt(rows.filter(r => r.measurements?.subject?.faces).length) + ' photos with faces' : '') + (report.resumed ? ' · Saved review restored' : '') + '</p></div>' +
     '<section class="panel stats">' +
     stat(rows.length, 'Photos analyzed', '#9ca1b3') +
     stat(groups, 'Similar groups', '#ac93f3') +
@@ -435,14 +463,16 @@ function results() {
     stat(bytes(amount), 'Potential recovery', '#9ca1b3') +
     '</section>' +
     '<section class="panel burstSummary"><div><h3>' +
-    (groups ? fmt(grouped) + ' photos in similar groups' : 'Review your photos') +
+    (pending ? fmt(pending) + ' to review' : 'Review complete') +
     '</h3><p>' +
     (picks < groups
       ? fmt(groups - picks) + ' without a pick. Choose a keeper in each group to export.'
-      : 'Check details, compare takes and change what stays.') +
+      : pending ? 'Close picks and technical warnings. Decisions save automatically.' : 'No outstanding decisions. You can still check any photo.') +
     '</p></div><div class="row">' +
-    (groups ? button('export', 'Lightroom Classic') + button('groups', 'View groups', '', 'layers') : '') +
-    button('review', 'Review photos', 'primary', 'grid') +
+    button('review', 'All photos', '', 'grid') +
+    (groups ? button('groups', 'View groups', '', 'layers') : '') +
+    button('export', 'Lightroom Classic', pending ? '' : 'primary') +
+    (pending ? button('queue', 'Review ' + fmt(pending), 'primary', 'arrow') : '') +
     '</div></section><div class="heading"><h2>Proposed organization</h2>' +
     button('kept', fmt(counts.Keep) + ' kept', 'link', 'check') +
     '</div><div class="panel">' +
@@ -485,6 +515,8 @@ function results() {
     button('apply', 'Apply organization ' + icon('arrow'), 'primary start')
   $('#apply').disabled = !proposed.length
   $('#new').onclick = home
+  if (pending) $('#queue').onclick = () => review.open('pending')
+  $('#export').onclick = lightroom
   if (groups) {
     $('#groups').onclick = () => review.open('groups')
     $('#export').onclick = picks === groups ? lightroom : () => review.open('missing')
@@ -507,9 +539,12 @@ function lightroom() {
     'Lightroom Classic groups',
     '<p>Export ' +
       fmt(report.groups.length) +
-      ' groups and their picks as a small .prelight file. Original photos, ratings and XMP files stay unchanged.</p>' +
+      ' groups and all singles. Includes Edit first, Keepers, Alternatives and Needs review.</p>' +
+      '<div class="field"><label for="stars">Add stars to unrated photos in Lightroom</label>' +
+      toggle('stars', false, 'Add stars to unrated photos') + '</div>' +
+      '<p>5★ group picks · 4★ singles · 3★ confirmed alternatives · 2★ other keepers · 1★ redundant takes. Pending decisions and rejects get no stars. Existing ratings stay unchanged.</p>' +
       '<div class="help"><h3>1. Keep photos in place</h3><p>Use Add in Lightroom Classic if the photos aren’t already in your catalog. Skip Apply organization for this workflow.</p>' +
-      '<h3>2. Add the plug-in once</h3><p>In File → Plug-in Manager, add the Prelight.lrplugin folder supplied with Prelight.</p>' +
+      '<h3>2. Add the plug-in once</h3><p>In File → Plug-in Manager, add or reload the supplied Prelight.lrplugin (0.3).</p>' +
       '<h3>3. Open the groups</h3><p>Use Library → Plug-in Extras → Import Prelight groups. Choose the exported file to create Best shots, Other takes and a collection per group.</p></div>',
     '<span class="muted">Uses the current file paths</span>' +
       button('saveGroups', 'Export groups', 'primary'),
@@ -519,6 +554,7 @@ function lightroom() {
     b.disabled = true
     try {
       const path = await call('export_groups', {
+        selection: { stars: $('#stars').checked, ratings: report.rows.map(r => pendingReview(r) ? null : starsFor(r)) },
         picks: report.rows.filter((r) => r.best).map((r) => r.id),
       })
       if (path)
@@ -615,7 +651,7 @@ $('#history').onclick = () => showHistory()
 $('#help').onclick = () =>
   popup(
     'How Prelight works',
-    '<div class="help"><h3>1. Choose a folder</h3><p>Sony ARW and JPEG files with matching names count as one photo. Sidecars travel with them. Everything runs locally.</p><h3>2. Analyze and review</h3><p>Prelight estimates focus from detailed regions and compares similar frames. Low light, blur and noise are estimates. RAW-only analysis relies on embedded previews. Open Review photos to zoom and compare. Keep leaves a photo in place. Reject uses the Manual category. A group pick is also kept. Check faces and expressions yourself.</p><h3>3. Apply organization</h3><p>Selected categories move inside your folder. Uncertain shots stay by default. Import the remaining photos in Lightroom, excluding the sorting folders. Moves never free disk space.</p><h3>Undo and recovery</h3><p>Keep files and folders unchanged until you’re happy with the result. Use History to undo. If interrupted, reconnect the same drive and choose Recover. Keep an independent backup of your photos.</p></div>',
+    '<div class="help"><h3>1. Choose a folder</h3><p>Sony ARW and JPEG files with matching names count as one photo. Sidecars travel with them. Everything runs locally.</p><h3>2. Analyze and review</h3><p>Prelight estimates focus from detailed regions and compares similar frames. Low light, blur and noise are estimates. RAW-only analysis relies on embedded previews. Review opens close picks and uncertain shots. Press A to accept or S to skip. Resume review rescans the folder and restores matching decisions. Keep leaves a photo in place. Reject uses the Manual category. A group pick is also kept. Local AI checks the largest face for eye detail and expression and looks for blinks across faces. Small or hidden eyes can be missed.</p><h3>3. Apply organization</h3><p>Selected categories move inside your folder. Uncertain shots stay by default. Import the remaining photos in Lightroom, excluding the sorting folders. Moves never free disk space.</p><h3>Undo and recovery</h3><p>Keep files and folders unchanged until you’re happy with the result. Use History to undo. If interrupted, reconnect the same drive and choose Recover. Keep an independent backup of your photos.</p></div>',
   )
 home()
 if (window.__TAURI__) {

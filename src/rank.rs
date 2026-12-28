@@ -12,6 +12,10 @@ pub struct Decision {
     pub group: Option<usize>,
     pub best: bool,
     pub rank: Option<usize>,
+    pub concern: Option<String>,
+    pub close_pick: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub subject_question: bool,
     pub comparison: Option<String>,
 }
 impl Decision {
@@ -22,6 +26,9 @@ impl Decision {
             group: None,
             best: false,
             rank: None,
+            concern: None,
+            close_pick: false,
+            subject_question: false,
             comparison: None,
         }
     }
@@ -150,7 +157,7 @@ fn initial(p: &Photo, a: &Analysis, o: &Options) -> Decision {
 }
 
 struct Rating {
-    factors: [f32; 8],
+    factors: [f32; 12],
     total: f32,
 }
 
@@ -170,10 +177,22 @@ impl Rating {
                 "Uncertain" => -8.,
                 _ => -40.,
             },
+            0.,
+            0.,
+            0.,
+            0.,
         ];
         Self {
             total: factors.iter().sum(),
             factors,
+        }
+    }
+
+    fn consider_subject(&mut self, f: &Features, prefer_smiles: bool) {
+        if let Some(subject) = &f.subject {
+            let factors = subject.factors(prefer_smiles);
+            self.factors[8..].copy_from_slice(&factors);
+            self.total += factors.iter().sum::<f32>();
         }
     }
 
@@ -191,6 +210,10 @@ impl Rating {
             "an existing edit",
             "an available RAW file",
             "fewer technical concerns",
+            "sharper subject detail",
+            "sharper detail around the eyes",
+            "less evidence of closed eyes",
+            "a detected smile (your preference)",
         ];
         let advantage = |i: usize| self.factors[i] - other.factors[i];
         let i = (0..reasons.len())
@@ -212,6 +235,13 @@ pub fn rank(
         .zip(data)
         .map(|(p, a)| initial(p, a, o))
         .collect();
+    // Retention rules can mask a technical warning without resolving it.
+    for (row, a) in result.iter_mut().zip(data) {
+        if row.category == "Uncertain" || a.issue.is_some() {
+            row.concern = Some(row.reason.clone());
+        }
+    }
+    let flagged: Vec<_> = result.iter().map(|r| r.category != "Keep").collect();
     let groups = crate::scenes::group(photos, data, o, &mut check)?;
     let feat = |i: usize| data[i].features.as_ref().unwrap();
     let time = |i: usize| feat(i).capture.time.unwrap_or_else(|| photos[i].time());
@@ -299,22 +329,79 @@ pub fn rank(
     let review = crate::scenes::review_groups(groups, photos, data, o, &mut check)?;
     for (number, mut group) in review.into_iter().filter(|g| g.len() > 1).enumerate() {
         check(photos.len() + number)?;
+        // Protect the same technical keepers regardless of the AI preference.
         group.sort_by(|a, b| ratings[b].total.total_cmp(&ratings[a].total));
-        let best = group[0];
         let mut kept = group
             .iter()
             .filter(|&&i| result[i].category == "Keep")
             .count();
+        for &i in &group {
+            let row = &mut result[i];
+            if (i == group[0] || kept < o.minimum) && row.category != "Keep" {
+                row.set("Keep", format!("Kept for this group. {}", row.reason));
+                kept += 1;
+            }
+        }
+        let faces = |i| feat(i).subject.as_ref().map_or(0, |s| s.faces);
+        let max_faces = group.iter().map(|&i| faces(i)).max().unwrap_or(0);
+        // Apply model scores only after the technical move plan has been formed.
+        for &i in &group {
+            ratings
+                .get_mut(&i)
+                .unwrap()
+                .consider_subject(feat(i), o.prefer_smiles);
+        }
+        group.sort_by(|a, b| ratings[b].total.total_cmp(&ratings[a].total));
+        let best = group[0];
+        // Use the first distinct contender, even when the runner-up is a copy.
+        let contender = group.iter().copied().skip(1).find(|&i| {
+            result[i].category == "Keep"
+                && (data[best].digest.is_none() || data[i].digest != data[best].digest)
+        });
+        result[best].close_pick =
+            contender.is_some_and(|i| ratings[&best].total - ratings[&i].total < 1.);
+        if flagged[best] && result[best].concern.is_none() {
+            result[best].concern = Some(result[best].reason.clone());
+        }
+        if faces(best) < max_faces && result[best].concern.is_none() {
+            result[best].concern = Some(
+                "Fewer faces detected in this pick than in another take. Check for hidden faces."
+                    .into(),
+            );
+            result[best].subject_question = true;
+        }
         for (index, &i) in group.iter().enumerate() {
             let row = &mut result[i];
             row.group = Some(number + 1);
             row.rank = Some(index + 1);
             row.best = i == best;
-            let other = if row.best { group[1] } else { i };
+            let other = if row.best {
+                contender.unwrap_or(group[1])
+            } else {
+                i
+            };
             row.comparison = Some(ratings[&best].explain(&ratings[&other]));
-            if (row.best || kept < o.minimum) && row.category != "Keep" {
-                row.set("Keep", format!("Kept for this group. {}", row.reason));
-                kept += 1;
+            if row.best && row.category != "Keep" {
+                row.set("Keep", "Kept as the preferred subject in this group.");
+            }
+        }
+    }
+    for (row, a) in result.iter_mut().zip(data) {
+        if row.concern.is_some()
+            || (row.group.is_some() && !row.best)
+            || row.category == "Duplicates"
+        {
+            continue;
+        }
+        if let Some(s) = a.features.as_ref().and_then(|f| f.subject.as_ref()) {
+            if let Some(why) = s.concern() {
+                row.concern = Some(why.into());
+                row.subject_question = true;
+            } else if row.category == "Blur"
+                && s.eye_focus.or(s.subject_focus).is_some_and(|x| x > 0.52)
+            {
+                row.concern =
+                    Some("The subject has detail despite a blur flag. Check before moving.".into());
             }
         }
     }

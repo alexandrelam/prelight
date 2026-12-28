@@ -2268,6 +2268,7 @@ dependencies = [
  "image",
  "jpeg-decoder",
  "kamadak-exif",
+ "libloading",
  "rayon",
  "rfd",
  "serde",

@@ -77,4 +77,32 @@ if realManifest then
     assert(count==#collections["Best shots"]+2)
     print("Validated "..#collections["Best shots"].." picks and "..#collections["Other takes"].." other takes")
 end
+local photos = {}
+function catalog:findPhotoByPath(path)
+    if not photos[path] then
+        photos[path] = {
+            rating = path == "A.JPG" and 3 or 0,
+            getRawMetadata = function(self, key) return self[key] end,
+            setRawMetadata = function(self, key, value) self[key] = value end,
+        }
+    end
+    return photos[path]
+end
+data = "Prelight\t2\tstars\tTravel\n" ..
+    "5\t1\tpick\t\tA.JPG\n2\t1\ttake\t\tB.JPG\n" ..
+    "?\t0\ttake\t\tC.JPG\n4\t0\ttake\t\tD.JPG\n0\t0\ttake\t\tE.JPG\n"
+collections, errorText = {}, nil
+dofile(script)
+assert(not errorText, errorText)
+assert(active == "Edit first" and #collections[active] == 2)
+assert(#collections.Keepers == 3 and #collections.Alternatives == 1)
+assert(#collections["Needs review"] == 1 and #collections["Other takes"] == 1)
+assert(photos["A.JPG"].rating == 3 and photos["B.JPG"].rating == 2)
+assert(photos["D.JPG"].rating == 4 and photos["C.JPG"].rating == 0)
+data = "Prelight\t2\tsets\tTravel\n4\t0\ttake\t\tF.JPG\n"
+collections = {}
+dofile(script)
+assert(not errorText, errorText)
+assert(#collections.Keepers == 1 and photos["F.JPG"].rating == 0)
+assert(not collections["Best shots"])
 print("Lightroom plug-in contract tests passed")

@@ -9,5 +9,5 @@ return {
     LrLibraryMenuItems = {
         { title = "Import Prelight groups...", file = "Import.lua" },
     },
-    VERSION = { major = 0, minor = 2, revision = 0, build = 2 },
+    VERSION = { major = 0, minor = 3, revision = 0, build = 0 },
 }

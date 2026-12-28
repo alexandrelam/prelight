@@ -20,6 +20,10 @@ pub const CATEGORIES: [&str; 8] = [
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
 pub struct Options {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_smiles: bool,
     pub mode: i32,
     pub grouping: u8,
     pub blur: i32,

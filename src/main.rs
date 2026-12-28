@@ -6,6 +6,7 @@ mod media;
 mod rank;
 mod scenes;
 mod sorting;
+mod subjects;
 mod vision;
 
 use analysis::{Job, Progress, Report};
@@ -75,10 +76,14 @@ async fn choose() -> Result<Option<PathBuf>, String> {
 async fn export_groups(
     state: State<'_, Shared>,
     picks: Vec<usize>,
+    selection: Option<lightroom::Selection>,
 ) -> Result<Option<PathBuf>, String> {
     let task = start(&state, true)?;
     let report = report(&task.app)?;
-    let manifest = lightroom::manifest(&report, &picks)?;
+    let manifest = match selection {
+        Some(s) => s.manifest(&report, &picks)?,
+        None => lightroom::manifest(&report, &picks)?,
+    };
     let label = report
         .root
         .file_name()

@@ -97,6 +97,8 @@ pub struct Row {
 }
 #[derive(Serialize)]
 struct Measurements {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<crate::subjects::Findings>,
     shadow: f32,
     highlight: f32,
     noise: f32,
@@ -106,6 +108,7 @@ struct Measurements {
 }
 #[derive(Serialize)]
 pub struct Report {
+    session: String,
     pub root: PathBuf,
     pub rows: Vec<Row>,
     errors: Vec<String>,
@@ -178,8 +181,20 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
             "No ARW or JPEG photographs found. Check the folder and subfolder setting.".into()
         }));
     }
-    let path = store.join("features-v1.jsonl");
+    let path = store.join(if options.ai {
+        "features-ai-v1.jsonl"
+    } else {
+        "features-v1.jsonl"
+    });
     let cache = load_cache(&path);
+    let analyzer = if options.ai && photos.iter().any(|p| !cache.contains_key(&key(p))) {
+        job.update("Starting local subject and face analysis", 0, photos.len());
+        Some(crate::subjects::Analyzer::new(store).map_err(|e| {
+            format!("Local AI unavailable. Turn off Local AI to use technical checks only. {e}")
+        })?)
+    } else {
+        None
+    };
     let mut sizes = HashMap::new();
     if options.on("Duplicates") {
         for p in &photos {
@@ -196,7 +211,12 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
         )
         .build()
         .map_err(|e| e.to_string())?;
-    job.update("Analyzing photographs", 0, total);
+    let stage = if analyzer.is_some() {
+        "Checking subjects, eyes and image quality"
+    } else {
+        "Analyzing photographs"
+    };
+    job.update(stage, 0, total);
     let data: Vec<Analysis> = pool.install(|| {
         photos
             .par_iter()
@@ -208,8 +228,22 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
                 } else {
                     match std::panic::catch_unwind(|| {
                         media::load(p, 960).map(|mut frame| {
-                            let warning = frame.warning.take();
-                            (Some(vision::extract(frame)), warning)
+                            let mut warning = frame.warning.take();
+                            let subject =
+                                analyzer
+                                    .as_ref()
+                                    .and_then(|ai| match ai.inspect(&frame.rgb) {
+                                        Ok(s) => Some(s),
+                                        Err(e) => {
+                                            warning.get_or_insert_with(|| {
+                                                format!("Local AI could not assess this frame. {e}")
+                                            });
+                                            None
+                                        }
+                                    });
+                            let mut f = vision::extract(frame);
+                            f.subject = subject;
+                            (Some(f), warning)
                         })
                     }) {
                         Ok(Ok(pair)) => pair,
@@ -237,11 +271,7 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
                         digest = Some(identity)
                     }
                 }
-                job.update(
-                    "Analyzing photographs",
-                    done.fetch_add(1, Relaxed) + 1,
-                    total,
-                );
+                job.update(stage, done.fetch_add(1, Relaxed) + 1, total);
                 Ok::<_, String>(Analysis {
                     features,
                     issue,
@@ -285,6 +315,7 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
                 bytes: p.size(),
                 locked: p.blocked,
                 measurements: a.features.map(|f| Measurements {
+                    subject: f.subject,
                     shadow: f.blacks,
                     highlight: f.whites,
                     noise: f.noise,
@@ -301,7 +332,11 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
             }
         })
         .collect();
+    let mut fingerprint = blake3::Hasher::new();
+    serde_json::to_writer(&mut fingerprint, &(&photos, &options, &rows))
+        .map_err(|e| e.to_string())?;
     Ok(Report {
+        session: fingerprint.finalize().to_hex().to_string(),
         root,
         rows,
         photos,
