@@ -53,6 +53,11 @@ assert(#collections["0002 - C.JPG"] == 2)
 rawMissing = "C:\\Trip\\B.ARW"
 dofile(script)
 assert(collections["Other takes"][1]=="C:\\Trip\\B.JPG")
+rawMissing = "C:\\Trip\\A.ARW"
+collections = {}
+dofile(script)
+assert(collections["Best shots"][1] == "C:\\Trip\\A.JPG")
+assert(collections["0001 - A.JPG"][1] == "C:\\Trip\\A.JPG")
 missing = "C:\\Trip\\D.ARW"
 wrote = false
 dofile(script)

@@ -170,6 +170,7 @@ function createReview(report, { call, labels, moving, results, icon, esc, basena
     const next = neighbor(delta)
     if (!next) return
     if (comparingGroup()) return selectTake(next)
+    if (mode === 'single' && !byGroup() && next.group) return view('single', next)
     selected = next
     if (mode === 'grid' && find('[data-card="' + next.id + '"]')) {
       root.focus({ preventScroll: true })

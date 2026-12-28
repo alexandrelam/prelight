@@ -26,7 +26,7 @@ local function parse(content)
             local group = groups[id]
             if flag == "pick" then
                 assert(not group.pick, "Multiple picks for a group.")
-                group.pick = Paths.leafName(raw ~= "" and raw or jpg)
+                group.pick = true
             end
             group[#group+1] = { raw = raw, jpg = jpg, pick = flag == "pick" }
         end
@@ -50,10 +50,14 @@ local function run()
     local picks, takes, missing, matched = {}, {}, 0, 0
     for _, group in ipairs(groups) do
         for _, entry in ipairs(group) do
-            local photo
-            if entry.raw ~= "" then photo = catalog:findPhotoByPath(entry.raw) end
-            if not photo and entry.jpg ~= "" then photo = catalog:findPhotoByPath(entry.jpg) end
+            local photo, path = nil, entry.raw
+            if path ~= "" then photo = catalog:findPhotoByPath(path) end
+            if not photo and entry.jpg ~= "" then
+                path = entry.jpg
+                photo = catalog:findPhotoByPath(path)
+            end
             if photo then
+                if entry.pick then group.pickName = Paths.leafName(path) end
                 group.photos[#group.photos+1] = photo
                 local list = entry.pick and picks or takes
                 list[#list+1] = photo
@@ -94,7 +98,7 @@ local function run()
     end)
     catalog:withWriteAccessDo("Import Prelight groups", function()
         for _, group in ipairs(groups) do
-            collection(string.format("%04d - %s", group.id, group.pick), sub, group.photos)
+            collection(string.format("%04d - %s", group.id, group.pickName), sub, group.photos)
         end
     end)
     if created then catalog:setActiveSources({created}) end

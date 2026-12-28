@@ -104,6 +104,18 @@ pub struct Member {
     pub stamp: Stamp,
 }
 impl Member {
+    pub fn role(&self) -> String {
+        let suffix = self.ext();
+        if self.jpeg() {
+            return "jpg".into();
+        }
+        if !self.raw()
+            && let Some((_, parent)) = companion_target(&self.path)
+        {
+            return format!("{parent}.{suffix}");
+        }
+        suffix
+    }
     pub fn ext(&self) -> String {
         ext(&self.path)
     }
@@ -150,14 +162,23 @@ fn ext(p: &Path) -> String {
         .unwrap_or_default()
         .to_ascii_lowercase()
 }
+fn companion_target(path: &Path) -> Option<(&Path, &'static str)> {
+    let stem = Path::new(path.file_stem()?);
+    let target = match ext(stem).as_str() {
+        "arw" => "arw",
+        "jpg" | "jpeg" => "jpg",
+        _ => return None,
+    };
+    Some((Path::new(stem.file_stem()?), target))
+}
 pub fn key(p: &Path) -> Option<String> {
     let mut stem = Path::new(p.file_stem()?);
     match ext(p).as_str() {
         "jpg" | "jpeg" | "arw" => {}
         "xmp" | "dop" | "pp3" | "cos" | "on1" | "aae" | "thm" | "wav" | "xml" | "srf" | "hif"
         | "heic" | "json" | "iptc" => {
-            if matches!(ext(stem).as_str(), "arw" | "jpg" | "jpeg") {
-                stem = Path::new(stem.file_stem()?)
+            if let Some((base, _)) = companion_target(p) {
+                stem = base
             }
         }
         _ => return None,

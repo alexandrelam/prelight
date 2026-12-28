@@ -192,9 +192,8 @@ pub fn prepare(
         }
         target.push(relative);
         let marker = top.join(MARKER);
-        if !exists(&top)? {
-            plan.markers.insert(marker);
-        } else if !exists(&marker)?
+        if exists(&top)?
+            && !exists(&marker)?
             && !matches!(
                 top.file_name().and_then(|n| n.to_str()),
                 Some("_Rejected" | "_Uncertain")
@@ -219,6 +218,7 @@ pub fn prepare(
         for folder in target.ancestors().take_while(|d| *d != root) {
             if !exists(folder)? {
                 plan.folders.insert(folder.to_owned());
+                plan.markers.insert(folder.join(MARKER));
             }
         }
         for member in &p.files {
@@ -268,9 +268,11 @@ impl Plan {
         for folder in &self.folders {
             check_chain(&self.root, folder)?;
             fs::create_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        }
-        for marker in &self.markers {
-            create(marker, journal.file_stem().unwrap().as_encoded_bytes())?
+            // A planned path is not proof of ownership after a crash or collision.
+            create(
+                &folder.join(MARKER),
+                journal.file_stem().unwrap().as_encoded_bytes(),
+            )?
         }
         Ok(())
     }
@@ -377,10 +379,10 @@ pub fn restore(path: &Path, mut progress: impl FnMut(usize, usize)) -> Result<()
             && fs::read(&marker).ok().as_deref()
                 == Some(path.file_stem().unwrap().as_encoded_bytes())
             && fs::read_dir(dir).is_ok_and(|it| it.count() == 1)
+            && fs::remove_file(marker).is_ok()
         {
-            let _ = fs::remove_file(marker);
+            let _ = fs::remove_dir(dir);
         }
-        let _ = fs::remove_dir(dir); // Only removes empty, newly created directories.
     }
     rename(&undo, &path.with_extension("restored"))
 }
@@ -410,7 +412,7 @@ mod tests {
         assert!(!root.join("A.ARW").exists());
         assert_eq!(
             fs::read_dir(root.join("_Rejected/Blurry")).unwrap().count(),
-            3
+            4 // Three photo files and the ownership marker.
         );
         assert!(
             library::scan(&root, &options(), |_| Ok(()))
@@ -426,6 +428,23 @@ mod tests {
                 f.path.file_name().unwrap().to_str().unwrap()
             )
         }
+    }
+    #[test]
+    fn rollback_and_recovery_leave_unclaimed_directories_alone() {
+        let (_t, root, store, p) = setup();
+        let plan = prepare(&root, &p, &["Blur".into()], &options(), |_| {}).unwrap();
+        let top = root.join("_Rejected");
+        fs::create_dir(&top).unwrap();
+        assert!(plan.apply(&store, |_, _| {}).is_err());
+        assert!(top.is_dir());
+        assert_eq!(history(&store).unwrap()[0].state, "restored");
+
+        let recovery_store = tempfile::tempdir().unwrap();
+        let journal = persist(recovery_store.path(), &plan).unwrap();
+        let nested = top.join("Blurry");
+        fs::create_dir(&nested).unwrap();
+        restore(&journal, |_, _| {}).unwrap();
+        assert!(nested.is_dir());
     }
     #[test]
     fn no_overwrite_even_when_racing() {

@@ -183,38 +183,74 @@ fn raw_header(path: &Path) -> Result<(), String> {
         let mut data = vec![0; 12 * n];
         f.read_exact(&mut data)
             .map_err(|_| "Truncated ARW directory")?;
-        let mut offsets = vec![];
-        let mut sizes = vec![];
+        // Strips, tiles and JPEG previews each have their own offset/count pair.
+        let mut tables = [[None, None], [None, None], [None, None]];
         for entry in data.as_chunks::<12>().0 {
             let tag = u16::from_le_bytes([entry[0], entry[1]]);
-            if !matches!(tag, 273 | 279 | 324 | 325 | 330 | 513 | 514) || entry[2..4] != [4, 0] {
+            if !matches!(tag, 273 | 279 | 324 | 325 | 330 | 513 | 514) {
                 continue;
             }
+            let width = match u16::from_le_bytes([entry[2], entry[3]]) {
+                3 => 2,
+                4 => 4,
+                _ => return Err("Unsupported ARW offset type".into()),
+            };
             let count = u32le(&entry[4..]);
-            let v = u32le(&entry[8..]);
-            let values = if count == 1 {
-                vec![v]
-            } else if count <= 65536 {
-                let mut bytes = vec![0; 4 * count as usize];
-                f.seek(SeekFrom::Start(v))
+            if !(1..=65536).contains(&count) {
+                return Err("Invalid ARW offsets".into());
+            }
+            let length = width * count as usize;
+            let mut bytes;
+            let source = if length <= 4 {
+                &entry[8..8 + length]
+            } else {
+                bytes = vec![0; length];
+                f.seek(SeekFrom::Start(u32le(&entry[8..])))
                     .and_then(|_| f.read_exact(&mut bytes))
                     .map_err(|_| "Missing ARW offsets")?;
-                bytes.as_chunks::<4>().0.iter().map(|b| u32le(b)).collect()
-            } else {
-                return Err("Invalid ARW offsets".into());
+                &bytes[..]
             };
-            match tag {
-                330 => dirs.extend(values),
-                273 | 324 | 513 => offsets = values,
-                _ => sizes = values,
+            let values: Vec<_> = source
+                .chunks_exact(width)
+                .map(|v| {
+                    if width == 2 {
+                        u16::from_le_bytes([v[0], v[1]]) as u64
+                    } else {
+                        u32le(v)
+                    }
+                })
+                .collect();
+            let slot = match tag {
+                273 => &mut tables[0][0],
+                279 => &mut tables[0][1],
+                324 => &mut tables[1][0],
+                325 => &mut tables[1][1],
+                513 => &mut tables[2][0],
+                514 => &mut tables[2][1],
+                330 => {
+                    dirs.extend(values);
+                    continue;
+                }
+                _ => unreachable!(),
+            };
+            if slot.replace(values).is_some() {
+                return Err("Repeated ARW offset or size tag".into());
             }
         }
-        if offsets
-            .iter()
-            .zip(sizes)
-            .any(|(start, size)| start + size > len)
-        {
-            return Err("ARW data is truncated".into());
+        for pair in tables {
+            match pair {
+                [None, None] => (),
+                [Some(offsets), Some(sizes)] if offsets.len() == sizes.len() => {
+                    if offsets
+                        .iter()
+                        .zip(sizes)
+                        .any(|(start, size)| start + size > len)
+                    {
+                        return Err("ARW data is truncated".into());
+                    }
+                }
+                _ => return Err("Inconsistent ARW offsets and sizes".into()),
+            }
         }
     }
     Ok(())
@@ -276,4 +312,35 @@ pub fn load(photo: &Photo, edge: u32) -> Result<Frame, String> {
         return Ok(frame);
     }
     Err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_tables_require_matching_counts_and_independent_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.ARW");
+        let check = |tags: &[(u16, u16, u32, u32)]| {
+            let mut data = b"II*\0\x08\0\0\0".to_vec();
+            data.extend((tags.len() as u16).to_le_bytes());
+            for &(tag, kind, count, value) in tags {
+                data.extend(tag.to_le_bytes());
+                data.extend(kind.to_le_bytes());
+                data.extend(count.to_le_bytes());
+                data.extend(value.to_le_bytes());
+            }
+            data.resize(128, 0);
+            std::fs::write(&path, data).unwrap();
+            raw_header(&path)
+        };
+        let strips = (273, 3, 2, 80 | (90 << 16));
+        assert!(check(&[strips, (279, 3, 2, 5 | (5 << 16))]).is_ok());
+        assert!(check(&[strips, (279, 4, 1, 5)]).is_err());
+        assert!(check(&[(324, 4, 1, 80)]).is_err());
+        let preview = [(513, 4, 1, 100), (514, 4, 1, 10)];
+        assert!(check(&preview).is_ok());
+        assert!(check(&[(273, 4, 1, 125), (279, 3, 1, 5), preview[0], preview[1]]).is_err());
+    }
 }

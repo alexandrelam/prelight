@@ -98,6 +98,8 @@ The Windows rename operation uses [MoveFileExW](https://learn.microsoft.com/en-u
 
 After a crash or disconnect, reconnect the same drive at its original letter and use **History → Recover** to restore original locations. If a location is occupied, a file is missing or contents have changed, resolve the reported conflict and retry. Never overwrite a conflict. Undo removes only empty output directories created for the operation and its own marker when safe. Undo overlapping sorts newest first.
 
+Prelight writes a `.prelight-output` marker in each output directory it creates. Leave these markers in place. Undo and recovery leave directories behind when the matching marker is missing, including unmarked subfolders from older sorts.
+
 Keep `%LOCALAPPDATA%\photo.prelight.desktop\operations` intact. It contains the local journals and feature cache. History records persist, including file names, so undo survives a restart. Moving the drive to a different machine, losing the journal, concurrent edits, filesystem damage or failed storage can prevent recovery. A journal cannot replace a backup.
 
 ## Implementation

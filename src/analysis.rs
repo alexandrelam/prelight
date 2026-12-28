@@ -164,10 +164,7 @@ fn save_cache(path: &Path, photos: &[Photo], data: &[Analysis]) -> std::io::Resu
     fs::rename(temp, path)
 }
 fn shape(p: &Photo) -> Vec<(String, u64)> {
-    p.files
-        .iter()
-        .map(|f| (if f.jpeg() { "jpg".into() } else { f.ext() }, f.stamp.size))
-        .collect()
+    p.files.iter().map(|f| (f.role(), f.stamp.size)).collect()
 }
 pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<Report, String> {
     let library = library::scan(&root, &options, |n| {
@@ -227,7 +224,7 @@ pub fn run(root: PathBuf, options: Options, store: &Path, job: &Job) -> Result<R
                         job.check()?;
                         match sorting::digest(&f.path) {
                             Ok(hash) => {
-                                identity.push_str(&if f.jpeg() { "jpg".into() } else { f.ext() });
+                                identity.push_str(&f.role());
                                 identity.push_str(&hash)
                             }
                             Err(e) => {

@@ -112,6 +112,33 @@ fn logical_duplicates_require_identical_raw_and_sidecar_content() {
     );
 }
 #[test]
+fn duplicates_respect_the_image_targeted_by_each_sidecar() {
+    let dir = tempdir().unwrap();
+    let cache = tempdir().unwrap();
+    let jpg = jpeg(&pattern());
+    for (id, suffix) in [
+        ("A", "ARW.xmp"),
+        ("B", "JPG.xmp"),
+        ("C", "arw.XMP"),
+        ("D", "jpg.XMP"),
+        ("E", "xmp"),
+    ] {
+        fs::write(dir.path().join(format!("{id}.jpg")), &jpg).unwrap();
+        fs::write(dir.path().join(format!("{id}.arw")), arw(&jpg)).unwrap();
+        fs::write(dir.path().join(format!("{id}.{suffix}")), "same").unwrap();
+    }
+    let mut opt = options();
+    opt.enabled = vec!["Duplicates".into()];
+    let report = analysis::run(dir.path().into(), opt, cache.path(), &Job::default()).unwrap();
+    let groups: Vec<_> = report.rows.iter().map(|r| r.decision.group).collect();
+    assert_eq!(groups.len(), 5);
+    assert!(groups[0].is_some() && groups[1].is_some());
+    assert_ne!(groups[0], groups[1]);
+    assert_eq!(groups[0], groups[2]);
+    assert_eq!(groups[1], groups[3]);
+    assert_eq!(groups[4], None);
+}
+#[test]
 fn preview_fallback_is_conservative_and_errors_are_visible() {
     let dir = tempdir().unwrap();
     let cache = tempdir().unwrap();
